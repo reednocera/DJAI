@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111214">
+  <meta name="description" content="Analyze your track library and plan a branching DJ set.">
+  <title>DJAI — Set workspace</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/player.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="#workspace" class="brand" aria-label="DJAI workspace">
+        <span class="brand-mark" data-icon="mark"></span><span>DJ<span class="brand-accent">AI</span></span>
+      </a>
+      <nav class="navigation" aria-label="Workspace">
+        <a href="#workspace" data-route="workspace" aria-current="page"><span data-icon="library"></span>Workspace</a>
+        <a href="#sets" data-route="sets"><span data-icon="list"></span>Sets</a>
+        <a href="#library" data-route="library"><span data-icon="folder"></span>Folder analysis</a>
+        <a href="#graph" data-route="graph"><span data-icon="graph"></span>Transition graph</a>
+        <a href="#approved" data-route="approved"><span data-icon="check"></span>Approved <span id="approved-count" class="nav-count" hidden></span></a>
+      </nav>
+      <button class="button icon-button settings-button" data-action="assistant-settings" aria-label="Conversation settings" title="Conversation settings" type="button"><span data-icon="settings"></span></button>
+      <button id="import-top" class="button primary" type="button"><span data-icon="plus"></span>Import audio</button>
+    </div>
+  </header>
+  <main id="main" class="shell">
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+    <div id="page-title" class="page-heading"></div>
+    <section id="workspace" class="view" aria-label="Track workspace"></section>
+    <section id="sets" class="view" aria-label="Named sets" hidden></section>
+    <section id="library" class="view" aria-label="Folder analysis" hidden></section>
+    <section id="graph" class="view" aria-label="Transition graph" hidden></section>
+    <section id="approved" class="view" aria-label="Approved transitions" hidden></section>
+  </main>
+  <input id="file-input" type="file" accept=".wav,.aif,.aiff,.flac,.mp3" multiple hidden>
+  <dialog id="edit-dialog" aria-labelledby="edit-heading">
+    <form id="edit-form">
+      <div class="dialog-head">
+        <h2 id="edit-heading">Edit track</h2>
+        <button class="button icon-button" type="button" data-action="close-edit" aria-label="Close"><span data-icon="close"></span></button>
+      </div>
+      <div class="form-grid">
+        <label class="span-two">Title<input name="title" required maxlength="200"></label>
+        <label>Artist<input name="artist" maxlength="200"></label>
+        <label>Version<input name="version" maxlength="120"></label>
+        <label>Genre<input name="genre" maxlength="120"></label>
+        <label>Detected key<input name="key" placeholder="e.g. A minor or Db major"></label>
+        <label>Native BPM<input name="bpm" type="number" min="20" max="350" step="any"></label>
+        <label>Energy <span class="muted">(1–10)</span><input name="energy" required type="number" min="1" max="10" step="any"></label>
+        <label>Performance BPM<input name="performance_bpm" type="number" min="20" max="350" step="any" placeholder="Use native BPM"></label>
+        <label>Key shift <span class="muted">(semitones)</span><input name="key_shift" type="number" min="-12" max="12" step="1" required></label>
+      </div>
+      <p id="edit-error" class="error-text" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="button danger ghost" type="button" data-action="ask-delete">Remove track</button>
+        <button class="button ghost" type="button" data-action="close-edit">Cancel</button>
+        <button class="button primary" type="submit">Save track</button>
+      </div>
+      <div id="delete-confirm" class="delete-confirm" hidden>
+        <p>Remove this track and its saved transitions from the workspace?</p>
+        <button class="button ghost" type="button" data-action="cancel-delete">Keep track</button>
+        <button class="button danger" type="button" data-action="delete">Remove track</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="connect-dialog" aria-labelledby="connect-heading">
+    <form id="connect-form">
+      <div class="dialog-head">
+        <h2 id="connect-heading">Connect tracks</h2>
+        <button class="button icon-button" type="button" data-action="close-connect" aria-label="Close"><span data-icon="close"></span></button>
+      </div>
+      <div class="form-grid connect-fields">
+        <div class="connect-pick"><label>Search outgoing tracks<input id="connect-source-search" type="search"></label><label>Outgoing track<select id="connect-source" name="source_id" required></select></label></div>
+        <div class="connect-pick"><label>Search incoming tracks<input id="connect-target-search" type="search"></label><label>Incoming track<select id="connect-target" name="target_id" required></select></label></div>
+        <label class="span-two">Transition method<select id="connect-method" name="method">
+          <option value="">Auto</option><option value="blend">Blend</option><option value="loop_transition">Loop transition</option><option value="echo_out">Echo out</option><option value="hard_cut">Hard cut</option>
+        </select></label>
+        <label class="span-two">Notes <span class="muted">(optional)</span><textarea id="connect-notes" name="notes" rows="3" maxlength="4000" placeholder="Add cue points or describe your planned mix"></textarea></label>
+      </div>
+      <p id="connect-existing" class="muted" hidden></p>
+      <p class="muted connect-estimate">Preview scores, timings, and recipe steps are estimates. Use your notes to capture the mix you want to play.</p>
+      <div id="connect-preview" aria-live="polite"></div>
+      <p id="connect-error" class="error-text" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="button ghost" type="button" data-action="close-connect">Cancel</button>
+        <button class="button" type="button" data-action="preview-connect">Preview</button>
+        <button class="button primary" id="connect-save" type="submit">Approve connection</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="sections-dialog" aria-labelledby="sections-heading">
+    <form id="sections-form">
+      <div class="dialog-head">
+        <h2 id="sections-heading">Correct sections</h2>
+        <button class="button icon-button" type="button" data-action="close-sections" aria-label="Close"><span data-icon="close"></span></button>
+      </div>
+      <p class="muted" id="sections-instructions"></p>
+      <div class="section-edit-list" id="section-edit-list"></div>
+      <p id="sections-error" class="error-text" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="button ghost revert-sections" id="clear-sections" type="button" data-action="restore-sections" hidden>Restore model estimates</button>
+        <button class="button ghost" type="button" data-action="close-sections">Cancel</button>
+        <button class="button primary" type="submit">Save corrections</button>
+      </div>
+    </form>
+  </dialog>
+  <noscript><p class="shell">Enable JavaScript to use the DJAI workspace.</p></noscript>
+</body>
+</html>
