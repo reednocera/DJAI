@@ -1,6 +1,11 @@
 name: Build macOS app
 on:
   workflow_dispatch:
+    inputs:
+      draft_release_tag:
+        description: Existing draft release to receive both validated Mac ZIPs
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
@@ -34,3 +39,33 @@ jobs:
           name: DJAI-macOS-${{ matrix.arch }}
           path: dist/DJAI-macOS-*.zip
           if-no-files-found: error
+  attach-release:
+    name: Attach Mac installers to draft release
+    if: ${{ inputs.draft_release_tag != '' }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: DJAI-macOS-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify target and attach the installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DJAI_RELEASE_TAG: ${{ inputs.draft_release_tag }}
+        run: |
+          set -euo pipefail
+          [[ "$DJAI_RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]
+          state="$(gh release view "$DJAI_RELEASE_TAG" --json isDraft,targetCommitish --jq '[.isDraft,.targetCommitish]|@tsv')"
+          [[ "$state" == "true"$'\t'"$GITHUB_SHA" ]]
+          for arch in arm64 x86_64; do
+            file="release-assets/DJAI-macOS-$arch.zip"
+            unzip -tq "$file"
+            unzip -Z1 "$file" | awk '/^DJAI.app\/Contents\/MacOS\/DJAI$/ { app = 1 } END { exit !app }'
+            sha256sum "$file"
+          done
+          gh release upload "$DJAI_RELEASE_TAG" release-assets/DJAI-macOS-arm64.zip release-assets/DJAI-macOS-x86_64.zip
