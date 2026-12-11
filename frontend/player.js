@@ -76,22 +76,32 @@ const deckMarkup = name => `
       <div class="player-deck-track"><strong data-deck-title>Empty deck</strong><span data-deck-source>Select a track to load.</span></div>
       <button class="player-button player-quiet" data-player="unload" data-side="${name}" aria-label="Unload deck ${name}" hidden>×</button>
     </div>
+    <div class="player-deck-wave">
+      <canvas data-deck-canvas aria-hidden="true"></canvas>
+      <span class="player-deck-wave-empty" data-deck-wave-empty>Select a track and choose Load ${name}</span>
+      <span class="player-deck-marker" data-deck-marker aria-hidden="true" hidden></span>
+      <input type="range" data-deck-seek min="0" max="1" step="0.01" value="0" aria-label="Deck ${name} playhead" disabled>
+    </div>
+    <div class="player-deck-readout" data-deck-readout hidden>
+      <span class="player-deck-tempo"><b data-deck-bpm>—</b> <small>BPM</small></span>
+      <span class="player-deck-key" data-deck-key></span>
+      <output data-deck-time aria-live="off">0:00.0</output>
+    </div>
     <div data-deck-controls hidden>
-      <div class="player-deck-time"><output data-deck-time aria-live="off">0:00.0</output><span data-deck-clip>Original track time</span></div>
-      <input type="range" class="player-deck-seek" data-deck-seek min="0" max="1" step="0.01" value="0" aria-label="Deck ${name} playhead">
       <div class="player-deck-tools">
         <button class="player-button" data-player="deck-play" data-side="${name}" data-deck-play>Play</button>
         <button class="player-button" data-player="deck-cue" data-side="${name}" title="Jump to deck cue">Cue</button>
         <button class="player-button" data-player="cue-here" data-side="${name}" title="Set deck cue at playhead">Set cue</button>
         <button class="player-button" data-player="solo" data-side="${name}" aria-pressed="false">Solo</button>
         <select data-mode aria-label="Deck ${name} playback settings"><option value="original">Original</option><option value="planned">Planned</option></select>
+        <span class="player-deck-clip" data-deck-clip></span>
         <label class="player-deck-volume">Vol <input type="range" min="0" max="1" step=".01" value=".8" aria-label="Deck ${name} volume" data-volume></label>
       </div>
     </div>
   </section>`;
 
 export function createPlayer({
-  api, host, rehearsalHost, onBoundaryChange, onCueChange, onRelink, onStatus, onPlanChange,
+  api, host, rehearsalHost, onBoundaryChange, onCueChange, onRelink, onStatus, onPlanChange, persistentDecks = false,
 }) {
   const root = document.createElement('section');
   root.className = 'player-panel';
@@ -130,19 +140,22 @@ export function createPlayer({
   rehearsal.setAttribute('aria-label', 'Transition rehearsal');
   rehearsal.innerHTML = `
     <header class="player-heading">
-      <div class="player-heading-core"><h3>Rehearsal</h3><span class="player-output">System audio output</span></div>
+      <div class="player-heading-core"><h3>Decks</h3></div>
       <div class="player-controls">
-        <button class="player-button" data-player="both">Play both</button>
-        <button class="player-button player-primary" data-player="audition">Rehearse transition</button>
+        <label>Waveform <select data-deck-zoom aria-label="Deck waveform zoom"><option value="0">Full track</option><option value="12">12 s detail</option></select></label>
       </div>
     </header>
     <div class="player-decks">${deckNames.map(deckMarkup).join('')}</div>
     <div class="player-rehearsal-tools">
-      <label>Method <select data-method aria-label="Rehearsal method">${Object.entries(METHODS).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
-      <label><span data-handoff-label>Overlap</span> <input type="number" min="0" max="${overlapLimit}" step=".25" data-handoff aria-label="Overlap in seconds" value="8"> s</label>
+      <button class="player-button" data-player="both">Play both</button>
       <label class="player-fader"><span>A</span><input type="range" min="0" max="1" step=".01" value=".5" data-fader aria-label="Crossfader"><span>B</span></label>
+      <div class="player-transition-tools">
+        <label><span class="player-method-label">Method</span><select data-method aria-label="Rehearsal method">${Object.entries(METHODS).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
+        <label><span data-handoff-label>Overlap</span> <input type="number" min="0" max="${overlapLimit}" step=".25" data-handoff aria-label="Overlap in seconds" value="8"> s</label>
+        <button class="player-button player-primary" data-player="audition">Rehearse transition</button>
+      </div>
     </div>
-    <p class="player-rehearsal-status" data-rehearsal-status role="status">Load tracks explicitly into decks A and B.</p>
+    <p class="player-rehearsal-status" data-rehearsal-status role="status"></p>
   `;
 
   const find = selector => root.querySelector(selector);
@@ -154,7 +167,7 @@ export function createPlayer({
   const volume = name => findRehearsal(`[data-deck="${name}"] [data-volume]`);
   const decks = Object.fromEntries(deckNames.map(name => [name, {
     name, track: null, source: null, cue: 0, position: 0, mode: 'original', run: null,
-    view: findRehearsal(`[data-deck="${name}"]`), clip: null,
+    view: findRehearsal(`[data-deck="${name}"]`), clip: null, waveform: null, waveStart: 0, waveError: '',
   }]));
   const numeric = (value, fallback = 0) => Number.isFinite(Number(value)) && value != null && value !== ''
     ? Number(value) : fallback;
@@ -192,6 +205,7 @@ export function createPlayer({
   let sectionChange = false;
   let undo = null;
   let activeDeck = 'A';
+  let deckZoom = 0;
   let solo = null;
   let context = null;
   let gainMaster = null;
@@ -274,7 +288,7 @@ export function createPlayer({
 
     const level = chooseLevel(waveform, extent, width / scale);
     if (level) {
-      const { data, count, duration, packed } = level;
+      const { count, duration, packed } = level;
       const stride = Math.max(1, scale);
       let section = 0;
       brush.lineWidth = scale;
@@ -283,14 +297,7 @@ export function createPlayer({
         while (section < lane.length && lane[section].end <= t) section++;
         const activeSection = lane[section]?.start <= t ? lane[section] : null;
         const spacing = level.spacing || duration / count;
-        const first = clamp(Math.floor(t / spacing), 0, count - 1);
-        const last = clamp(Math.ceil((t + stride / width * extent) / spacing), first + 1, count);
-        let lo = 0;
-        let hi = 0;
-        for (let index = first; index < last; index++) {
-          lo = Math.min(lo, packed ? data[index * 2] : -data[index]);
-          hi = Math.max(hi, packed ? data[index * 2 + 1] : data[index]);
-        }
+        const [lo, hi] = peakRange(level, spacing, t, t + stride / width * extent);
         brush.strokeStyle = activeSection ? sectionColor(activeSection.label) : '#b9c2d1';
         if (!packed) brush.strokeStyle += 'a0';
         brush.beginPath();
@@ -461,6 +468,7 @@ export function createPlayer({
     }
     const updatedDecks = deckNames.filter(name => selected && decks[name].track?.id === selected.id);
     for (const name of updatedDecks) decks[name].track = selected;
+    if (updatedDecks.length) refreshDeckUI();
     refreshTrackUI();
     paint();
   }
@@ -528,13 +536,7 @@ export function createPlayer({
 
   async function loadPeaks(track, level, signal) {
     try {
-      const path = `${mediaPath(track)}/waveform?level=${level}`;
-      let result = await api(path, { signal });
-      for (let attempt = 0; attempt < 170 && result?.status === 'pending'; attempt++) {
-        await wait(600);
-        if (signal.aborted) return;
-        result = await api(path, { signal });
-      }
+      const result = await getPeaks(track, level, signal);
       if (signal.aborted) return;
       const resolved = normaliseWaveform(result, track);
       if (resolved) {
@@ -549,6 +551,17 @@ export function createPlayer({
       waveMessage = error.message;
       paint();
     }
+  }
+
+  async function getPeaks(track, level, signal) {
+    const path = `${mediaPath(track)}/waveform?level=${level}`;
+    let result = await api(path, { signal });
+    for (let attempt = 0; attempt < 170 && result?.status === 'pending'; attempt++) {
+      await wait(600);
+      if (signal.aborted) return null;
+      result = await api(path, { signal });
+    }
+    return result;
   }
 
   async function playTrack() {
@@ -730,6 +743,10 @@ export function createPlayer({
     deck.track = track;
     deck.source = null;
     deck.clip = null;
+    const inspectedWaveform = selected?.id === track.id ? waveform : null;
+    deck.waveform = track.is_demo ? null : inspectedWaveform ?? initialWaveform(track);
+    deck.waveStart = 0;
+    deck.waveError = '';
     deck.mode = options.mode === 'planned' ? 'planned' : 'original';
     deck.settings = { ...options };
     const settings = plan?.proposal ?? plan;
@@ -742,7 +759,7 @@ export function createPlayer({
     deck.position = deck.cue;
     activeDeck = name;
     refreshDeckUI();
-    status(`Deck ${name} loaded. ${decks.A.track && decks.B.track ? 'Choose Play both or Rehearse transition.' : 'Load another track for a transition.'}`);
+    status('');
     try {
       const media = await getSource(track, controller.signal);
       if (!controller.signal.aborted) deck.source = media;
@@ -752,17 +769,34 @@ export function createPlayer({
     }
     if (controller.signal.aborted) return;
     refreshDeckUI();
-    if (cached || explicitlySet) return;
+    if (isAvailable(deck.source)) void loadDeckPeaks(deck, track, controller.signal);
+    if (cached) return;
     try {
       const cues = await api(`${trackPath(track)}/cues`, { signal: controller.signal });
-      if (controller.signal.aborted || pending || deck.run || deck.position !== requested || deck.cue !== requested) return;
+      if (controller.signal.aborted) return;
       cueCache.set(track.id, cues);
-      deck.cue = clampCue(deck, cueTime({ ...track, cues }));
-      deck.position = deck.cue;
+      if (!explicitlySet && !pending && !deck.run && deck.position === requested && deck.cue === requested) {
+        deck.cue = clampCue(deck, cueTime({ ...track, cues }));
+        deck.position = deck.cue;
+      }
       refreshDeckUI();
     } catch {
       // Saved cue loading is independent of the deck's source availability.
     }
+  }
+
+  async function loadDeckPeaks(deck, track, signal) {
+    if (deck.waveform?.levels.some(level => level.level === 'detail')) return;
+    try {
+      const result = await getPeaks(track, 'detail', signal);
+      if (signal.aborted) return;
+      deck.waveform = normaliseWaveform(result, track) ?? deck.waveform;
+      deck.waveError = deck.waveform ? '' : result?.error || 'Waveform unavailable';
+    } catch (error) {
+      if (signal.aborted) return;
+      deck.waveError = deck.waveform ? '' : error.message;
+    }
+    refreshDeckUI();
   }
 
   function unloadDeck(deck) {
@@ -772,8 +806,12 @@ export function createPlayer({
     deck.track = null;
     deck.source = null;
     deck.clip = null;
+    deck.waveform = null;
+    deck.waveStart = 0;
+    deck.waveError = '';
     if (solo === deck.name) solo = null;
     refreshDeckUI();
+    deck.view.querySelector('[data-player="activate"]').focus();
   }
 
   function currentMix() {
@@ -795,17 +833,20 @@ export function createPlayer({
 
   function refreshDeckUI() {
     const method = findRehearsal('[data-method]').value;
-    rehearsal.hidden = !decks.A.track && !decks.B.track && !plan;
+    rehearsal.hidden = !persistentDecks && !decks.A.track && !decks.B.track && !plan;
     for (const deck of Object.values(decks)) {
       const { track, source: media, view, name } = deck;
       const selectedDeck = name === activeDeck;
       view.classList.toggle('is-active', selectedDeck);
+      view.classList.toggle('is-loaded', Boolean(track));
       view.querySelector('[data-player="activate"]').setAttribute('aria-pressed', selectedDeck);
       deckField(deck, 'title').textContent = track?.title ?? 'Empty deck';
+      deckField(deck, 'title').title = track?.title ?? '';
       deckField(deck, 'source').textContent = track
         ? (media?.available ? (track.artist || 'Local audio') : media?.message ?? 'Checking source audio…')
-        : 'Select a track to load.';
+        : '';
       deckField(deck, 'controls').hidden = !track;
+      deckField(deck, 'readout').hidden = !track;
       view.querySelector('[data-player="unload"]').hidden = !track;
       view.querySelector('[data-player="solo"]').setAttribute('aria-pressed', name === solo);
       view.querySelector('[data-mode]').value = deck.mode;
@@ -814,11 +855,24 @@ export function createPlayer({
       view.querySelector('[data-player="cue-here"]').disabled = !track || pending;
       view.querySelector('[data-player="deck-cue"]').disabled = !track || pending;
       const seek = deckField(deck, 'seek');
-      seek.max = lengthOf(track);
-      seek.disabled = !track || pending;
-      deckField(deck, 'clip').textContent = deck.clip
-        ? `${clock(deck.clip.start)}–${clock(deck.clip.end)} · Cue ${clock(deck.cue, true)}`
-        : `Cue ${clock(deck.cue, true)} · Original time`;
+      seek.disabled = !lengthOf(track) || pending;
+      if (track) {
+        const planned = deck.mode === 'planned' ? wantedSettings(deck, name === 'A' ? 'source' : 'target', method, false) : null;
+        const bpm = deck.clip?.bpm ?? (planned ? planned.bpm : track.bpm);
+        const pitch = deck.clip?.pitch ?? planned?.pitch ?? 0;
+        deckField(deck, 'bpm').textContent = Number.isFinite(bpm) ? bpm.toFixed(2) : '—';
+        deckField(deck, 'key').textContent = pitch && pitch === track.key_shift && track.performance_camelot
+          ? track.performance_camelot : pitch ? `${pitch > 0 ? '+' : ''}${pitch} st` : track.key_camelot || track.key || '';
+      } else {
+        deckField(deck, 'marker').hidden = true;
+      }
+      const clipLabel = deck.clip ? `${clock(deck.clip.start)}–${clock(deck.clip.end)} · ` : '';
+      const gridLabel = deckZoom && deckGrid(track) ? ' · Est. beats' : '';
+      deckField(deck, 'clip').textContent = `${clipLabel}Cue ${clock(deck.cue, true)}${gridLabel}`;
+      const empty = deckField(deck, 'wave-empty');
+      empty.hidden = Boolean(deck.waveform);
+      empty.textContent = track ? media?.available ? (deck.waveError || 'Preparing waveform…') : (media?.message ?? 'Checking source audio…')
+        : `Select a track and choose Load ${name}`;
     }
     const allReady = deckNames.every(name => isAvailable(decks[name].source));
     const playing = deckNames.some(name => decks[name].run);
@@ -830,6 +884,7 @@ export function createPlayer({
     auditionButton.disabled = !allReady || pending;
     auditionButton.title = `Rehearse ${METHODS[method].toLowerCase()} using the loaded tracks`;
     updateDeckClocks();
+    for (const deck of Object.values(decks)) paintDeck(deck);
     ensureFrame();
   }
 
@@ -837,9 +892,34 @@ export function createPlayer({
     for (const deck of Object.values(decks)) {
       if (!deck.track) continue;
       const seconds = clipPosition(deck);
+      const duration = lengthOf(deck.track);
+      const extent = deckZoom ? Math.min(deckZoom, duration) : duration;
+      if (extent && (seconds < deck.waveStart || seconds > deck.waveStart + extent || deck.waveStart + extent > duration)) {
+        deck.waveStart = clamp(Math.floor(seconds / extent) * extent, 0, Math.max(0, duration - extent));
+        paintDeck(deck);
+      }
       setText(deckField(deck, 'time'), clock(seconds, true));
-      setScript(deckField(deck, 'seek'), seconds);
+      const seek = deckField(deck, 'seek');
+      setAttribute(seek, 'min', String(deck.waveStart));
+      setAttribute(seek, 'max', String(deck.waveStart + extent));
+      setScript(seek, seconds);
+      setAttribute(seek, 'aria-valuetext', `${clock(seconds, true)} of ${clock(duration)}`);
+      const marker = deckField(deck, 'marker');
+      marker.hidden = !extent || !deck.waveform;
+      marker.style.left = `${clamp((seconds - deck.waveStart) / (extent || 1), 0, 1) * 100}%`;
     }
+  }
+
+  function paintDeck(deck) {
+    const canvas = deckField(deck, 'canvas');
+    const dimensions = fit(canvas);
+    if (!dimensions) return;
+    const duration = lengthOf(deck.track);
+    const extent = deckZoom ? Math.min(duration, deckZoom) : duration;
+    const marks = trackCues(deck.track?.cues ? deck.track : { ...deck.track, cues: cueCache.get(deck.track?.id) });
+    drawDeckWave(dimensions, deck, extent, marks, deckZoom > 0);
+    if (deck.waveform) deckField(deck, 'wave-empty').hidden = true;
+    if (deck.waveform && extent) deckField(deck, 'marker').hidden = false;
   }
 
   function wantedSettings(deck, side, method, isRehearsal) {
@@ -916,6 +996,7 @@ export function createPlayer({
           ratio: buffer.duration ? (end - start) / buffer.duration : 1,
           offset: data.cue_offset ?? 0,
           bpm: data.bpm ?? deck.track.bpm,
+          pitch: data.key_shift ?? 0,
         }];
       })));
       if (signal.aborted || ticket !== generation) return null;
@@ -1353,6 +1434,10 @@ export function createPlayer({
 
   rehearsal.addEventListener('change', event => {
     const deck = decks[event.target.closest('[data-deck]')?.dataset.deck];
+    if ('deckZoom' in event.target.dataset) {
+      deckZoom = Number(event.target.value);
+      for (const item of Object.values(decks)) item.waveStart = 0;
+    }
     if ('mode' in event.target.dataset && deck) {
       const position = clipPosition(deck);
       cancelPrepare();
@@ -1373,6 +1458,15 @@ export function createPlayer({
       });
     }
     refreshDeckUI();
+  }, listenOptions);
+
+  rehearsal.addEventListener('keydown', event => {
+    if (!deckZoom || !event.target.matches('[data-deck-seek]') || !['PageUp', 'PageDown'].includes(event.key)) return;
+    const deck = decks[event.target.closest('[data-deck]').dataset.deck];
+    event.preventDefault();
+    activeDeck = deck.name;
+    seekDeck(deck, clipPosition(deck) + (event.key === 'PageUp' ? -deckZoom : deckZoom));
+    event.target.value = String(deck.position);
   }, listenOptions);
 
   document.addEventListener('keydown', event => {
@@ -1409,8 +1503,14 @@ export function createPlayer({
     refreshTrackUI();
   }, listenOptions);
 
-  const resize = new ResizeObserver(paint);
+  const resize = new ResizeObserver(entries => {
+    if (entries.some(entry => root.contains(entry.target))) paint();
+    for (const deck of Object.values(decks)) {
+      if (entries.some(entry => deck.view.contains(entry.target))) paintDeck(deck);
+    }
+  });
   for (const canvas of root.querySelectorAll('canvas')) resize.observe(canvas);
+  for (const canvas of rehearsal.querySelectorAll('canvas')) resize.observe(canvas);
 
   function refreshUI() {
     refreshTrackUI();
@@ -1472,4 +1572,72 @@ function chooseLevel(waveform, seconds, pixels) {
     const distance = entry => Math.abs(Math.log((entry.count / entry.duration) / density));
     return distance(level) < distance(best) ? level : best;
   });
+}
+
+function peakRange({ data, count, packed }, spacing, start, end) {
+  const first = clamp(Math.floor(start / spacing), 0, count - 1);
+  const last = clamp(Math.ceil(end / spacing), first + 1, count);
+  let low = 0;
+  let high = 0;
+  for (let index = first; index < last; index++) {
+    low = Math.min(low, packed ? data[index * 2] : -data[index]);
+    high = Math.max(high, packed ? data[index * 2 + 1] : data[index]);
+  }
+  return [low, high];
+}
+
+function deckGrid(track) {
+  const grid = track?.musical_evidence?.beatgrid ?? track?.analysis?.musical_evidence?.beatgrid;
+  return grid?.bpm >= 20 && grid.bpm <= 350 && Number.isFinite(grid.phase_seconds) ? grid : null;
+}
+
+function drawDeckWave({ brush, width, height, scale }, deck, extent, marks, detailed) {
+  brush.clearRect(0, 0, width, height);
+  const start = deck.waveStart;
+  const end = start + extent;
+  const xAt = time => (time - start) * width / extent;
+  const center = height * .55;
+  brush.fillStyle = '#333740';
+  brush.fillRect(0, center, width, scale);
+  const level = extent && chooseLevel(deck.waveform, extent, width / scale);
+  if (!level) return;
+
+  const grid = detailed ? deckGrid(deck.track) : null;
+  const interval = grid ? 60 / grid.bpm : extent / (detailed ? 6 : 12);
+  const phase = grid?.phase_seconds ?? 0;
+  const firstTick = Math.ceil((start - phase) / interval);
+  for (let time = phase + firstTick * interval; time < end; time += interval) {
+    brush.fillRect(xAt(time), 0, scale, height);
+  }
+
+  const colors = deck.name === 'A' ? ['#d99549', '#ffcf94'] : ['#3b9ab5', '#98e5f4'];
+  const spacing = level.spacing || level.duration / level.count;
+  const amplitude = height * .42;
+  const magnitude = value => Math.pow(clamp(value, 0, 1), .67) * amplitude;
+  for (let pixel = 0; pixel < width; pixel += scale) {
+    const time = start + pixel / width * extent;
+    const [low, high] = peakRange(level, spacing, time, time + scale / width * extent);
+    const upper = magnitude(high);
+    const lower = magnitude(-low);
+    brush.fillStyle = colors[0];
+    brush.fillRect(pixel, center - upper, scale, upper + lower);
+    brush.fillStyle = colors[1];
+    brush.fillRect(pixel, center - upper * .44, scale, (upper + lower) * .44);
+  }
+
+  brush.font = `700 ${9 * scale}px system-ui`;
+  brush.textBaseline = 'top';
+  const cueMarks = [{ seconds: deck.cue, color: colors[1], name: 'Cue' }, ...marks];
+  for (const mark of cueMarks) {
+    if (mark.seconds < start || mark.seconds > end) continue;
+    const x = clamp(xAt(mark.seconds), 0, width - scale);
+    brush.fillStyle = mark.color;
+    brush.fillRect(x, 0, scale, height);
+    if (!mark.slot) continue;
+    const labelWidth = 14 * scale;
+    const labelX = Math.min(x, width - labelWidth);
+    brush.fillRect(labelX, 0, labelWidth, 12 * scale);
+    brush.fillStyle = '#12151a';
+    brush.fillText(mark.slot, labelX + 3.5 * scale, 1.5 * scale);
+  }
 }

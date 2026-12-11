@@ -1,6 +1,12 @@
 # DJAI for macOS
 
-The desktop edition opens the existing DJAI workspace in a native macOS WebKit window. Its private local Python service starts and stops with the app. The packaged app includes Python, the interface, FFmpeg and FFprobe; end users do not need a terminal, Python, Homebrew, or an API key to run a completed build.
+The desktop edition opens the existing DJAI workspace in a native macOS WebKit window. Its private local Python service starts and stops with the app. The packaged app includes Python, the interface, FFmpeg and FFprobe. A completed build opens without an account, activation key, Homebrew or a separate Python installation.
+
+## Install from GitHub
+
+Open [DJAI Releases](https://github.com/reednocera/DJAI/releases) while signed in to GitHub with access to the repository. Under **Apple menu → About This Mac**, choose the `arm64` ZIP for an Apple M-series chip or `x86_64` for an Intel processor.
+
+Quit any running DJAI app. If you have an existing library, back up `~/Library/Application Support/DJAI` first and keep the previous app. Extract the downloaded ZIP and open the new `DJAI.app`. You can move it to Applications after testing. If macOS blocks the ad-hoc signed preview, go to **System Settings → Privacy & Security → Open Anyway** after attempting to open it and confirm the prompt for this app.
 
 ## Build on a Mac
 
@@ -14,7 +20,7 @@ cd ~/Downloads/DJAI-preparation-upgrade && bash scripts/build-mac.sh && open dis
 
 If the tools are missing, install them with `brew install python@3.12 ffmpeg`. The build script backs up an existing library, installs pinned Python requirements into `.venv-mac`, runs the tests, packages `dist/DJAI.app`, validates the bundled server and decoder, and writes a ZIP for your Mac's architecture. The frozen smoke test runs with Homebrew removed from PATH to check the embedded audio tools. After testing, you can move `DJAI.app` into Applications. macOS may ask for access when you select music files.
 
-Alternatively, once this source is in GitHub, run **Actions → Build macOS app → Run workflow**. The workflow creates separate Apple Silicon and Intel ZIP artifacts. It is manual only and does not publish a release. This workflow has been added but has not been run from the Linux development environment.
+To build with GitHub Actions, run **Actions → Build macOS app → Run workflow** on the desired branch. The workflow creates separate Apple Silicon and Intel ZIP artifacts. Publishing the artifacts as release assets is a separate action.
 
 ## Desktop development
 

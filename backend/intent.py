@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import Field, StringConstraints, ValidationError, field_validator
 
 from .library import SECTION_FIELDS
-from .preparation import Reference, StrictRequest, get_set, require_track
+from .preparation import Reference, StrictRequest, _graph_entries, get_set, require_track
 from .recommend import METHODS, score_pair, settings
 from .store import Store, fetch_all
 from .theory import harmonic_compatibility, transpose_key
@@ -74,6 +74,7 @@ class Controls(StrictRequest):
 
 class DiscoveryRequest(Controls):
     source_id: Reference
+    direction: Literal["forward", "previous", "bridge"] = "forward"
 
 
 class AssistantRequest(StrictRequest):
@@ -457,7 +458,133 @@ def _diverse_options(options: list[dict]) -> list[dict]:
     return chosen
 
 
+def _context_entry(entries, entry_id, track_id, label):
+    if entry_id is not None:
+        entry = next((item for item in entries if item["id"] == entry_id), None)
+        if entry is None or track_id not in (None, entry["track_id"]):
+            raise HTTPException(422, f"The {label} occurrence must belong to the set and match its track.")
+        return entry
+    matches = [item for item in entries if item["track_id"] == track_id]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _directional_options(source, target, source_entry, target_entry, request):
+    playback = settings(source)
+    if abs(playback["key_shift"]) > request.max_key_shift or not _native_adjustment_allowed(
+        source, playback["bpm"], request.max_tempo_pct,
+    ):
+        return
+    for method in request.allowed_methods:
+        option = _option(source, target, playback, request, method)
+        if option is not None:
+            yield {
+                **option, "set_id": request.set_id, "mode": request.mode,
+                "source_entry_id": source_entry["id"] if source_entry else None,
+                "target_entry_id": target_entry["id"] if target_entry else None,
+            }
+
+
+def _best_bridge(source, middle, target, source_entry, middle_entry, target_entry, request):
+    best = None
+    for first in _directional_options(source, middle, source_entry, middle_entry, request):
+        middle_plan = {**middle, "performance_bpm": first["target_settings"]["bpm"],
+                       "key_shift": first["target_settings"]["key_shift"]}
+        occupied = first["overlap_bars"] * 240 / middle["bpm"] if first["overlap_bars"] else 0
+        earliest_exit = first["target_cue"]["time"] + occupied
+        for second in _directional_options(middle_plan, target, middle_entry, target_entry, request):
+            if second["source_cue"]["time"] <= earliest_exit:
+                continue
+            quality = (min(first["_fit"], second["_fit"]), first["_fit"] + second["_fit"])
+            if best is None or quality > best[0]:
+                best = quality, first, second, middle_plan
+    return best
+
+
+def _discover_direction(store: Store, request: DiscoveryRequest) -> dict:
+    """View direction-specific candidates without writing set, transition, or track data."""
+    with store.connection() as connection:
+        source = require_track(connection, request.source_id)
+        tracks = _tracks(connection)
+        _validate_track_ids(tracks, [request.target_id, *(request.candidate_ids or [])])
+        entries = []
+        if request.set_id is not None:
+            get_set(connection, request.set_id)
+            entries = [{"id": entry_id, "track_id": track_id, "position": index if position is not None else None}
+                       for index, (entry_id, track_id, position, _) in enumerate(_graph_entries(connection, request.set_id))]
+        elif request.source_entry_id or request.target_entry_id or request.mode == "planned":
+            raise HTTPException(422, "Choose a named set for occurrence context.")
+
+    selected = _context_entry(entries, request.source_entry_id, source["id"], "selected")
+    other = _context_entry(entries, request.target_entry_id, request.target_id, "other")
+    other_id = other["track_id"] if other else request.target_id
+    pool = set(request.candidate_ids if request.candidate_ids is not None else tracks)
+    warnings = []
+    if request.avoid_used:
+        if request.set_id is None:
+            warnings.append("Choose a set to use the avoid-used filter.")
+        else:
+            pool -= {entry["track_id"] for entry in entries}
+    response = {"proposals": [], "bridges": [], "warnings": warnings, "controls": request.model_dump()}
+    if request.direction == "previous":
+        if request.mode == "planned":
+            if selected is None or selected["position"] is None:
+                raise HTTPException(422, "Choose the exact occurrence on the ordered route.")
+            predecessor = next((entry for entry in entries if entry["position"] == selected["position"] - 1), None)
+            if predecessor is None:
+                warnings.append("There is no previous occurrence on the ordered route.")
+                return response
+            if (other_id and predecessor["track_id"] != other_id) or (
+                request.target_entry_id and predecessor["id"] != request.target_entry_id
+            ):
+                raise HTTPException(422, "Planned previous discovery uses the immediately preceding occurrence.")
+            candidates = [(tracks[predecessor["track_id"]], predecessor)] if predecessor["track_id"] in pool else []
+        else:
+            if other_id:
+                pool &= {other_id}
+            if not request.target_entry_id or selected is None or other == selected:
+                pool.discard(source["id"])
+            candidates = [(track, _context_entry(entries, request.target_entry_id, track_id, "previous"))
+                          for track_id, track in tracks.items() if track_id in pool]
+        choices = []
+        for predecessor, occurrence in candidates:
+            own_options = _directional_options(predecessor, source, occurrence, selected, request)
+            best = max(own_options, key=lambda item: item["_fit"], default=None)
+            if best is not None:
+                choices.append((best, predecessor))
+        ordered = sorted(choices, key=lambda candidate: -candidate[0]["_fit"])[:3]
+        response["proposals"] = [_finalize(option, predecessor, rank)
+                                 for rank, (option, predecessor) in enumerate(ordered, 1)]
+        if not ordered:
+            warnings.append("No previous recording fits the selected pool, deck limits, and methods.")
+        return response
+
+    if other_id is None:
+        raise HTTPException(422, "Choose a destination for the bridge.")
+    if other_id == source["id"] and (selected is None or other is None or selected == other):
+        raise HTTPException(422, "Choose a different recording or a distinct occurrence as the destination.")
+    target = tracks[other_id]
+    choices = []
+    for middle_id, middle in tracks.items():
+        if middle_id not in pool or middle_id in (source["id"], target["id"]):
+            continue
+        middle_entry = _context_entry(entries, None, middle_id, "middle")
+        option = _best_bridge(source, middle, target, selected, middle_entry, other, request)
+        if option is not None:
+            choices.append((middle_id, option))
+    ordered = sorted(choices, key=lambda choice: choice[1][0], reverse=True)[:3]
+    response["bridges"] = [
+        {"track_id": track_id, "incoming": _finalize(first, source, rank),
+         "outgoing": _finalize(second, middle_plan, rank)}
+        for rank, (track_id, (_, first, second, middle_plan)) in enumerate(ordered, 1)
+    ]
+    warnings.append("Audition both handoffs and check the middle recording’s cue timing." if ordered
+                    else "No single intervening recording fits both handoffs under the selected constraints.")
+    return response
+
+
 def discover(store: Store, request: DiscoveryRequest) -> dict:
+    if request.direction != "forward":
+        return _discover_direction(store, request)
     with store.connection() as connection:
         source, source_entry, candidates, warnings = _candidates(connection, request)
     source_settings = settings(source)
@@ -482,7 +609,7 @@ def discover(store: Store, request: DiscoveryRequest) -> dict:
     if not options and not warnings:
         warnings.append("No transition fits the selected candidate pool, deck limits, and allowed methods.")
     return {"proposals": [_finalize(option, source, rank) for rank, option in enumerate(_diverse_options(options), 1)],
-            "warnings": warnings, "controls": request.model_dump()}
+            "warnings": warnings, "controls": request.model_dump(exclude={"direction"})}
 
 
 class _NoRedirect(HTTPRedirectHandler):

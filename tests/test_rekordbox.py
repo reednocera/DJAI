@@ -265,3 +265,32 @@ def test_memory_points_and_loops_share_ten_marker_limit(workspace):
     assert [(error["code"], error["track_id"]) for error in report["errors"]] == [
         ("memory_cue_limit", "track0"),
     ]
+
+
+def test_export_resolves_only_the_selected_route_variant(workspace):
+    client, record, _ = workspace
+    first, second, last = record["entries"]
+
+    def variant(source, target, label, cue):
+        saved = _ok(client.post("/api/transition-variants", json={
+            "name": label,
+            "set_id": record["id"], "source_id": source["track_id"], "target_id": target["track_id"],
+            "source_entry_id": source["id"], "target_entry_id": target["id"],
+            "proposal": {"method": "hard_cut", "source_cue": {"time": cue}},
+        }))
+        _ok(client.patch(f"/api/transition-variants/{saved['id']}", json={"status": "tested_by_ear"}))
+        return saved["id"]
+
+    chosen = variant(first, second, "Chosen edge", 2)
+    variant(first, second, "Other take", 3)
+    variant(first, last, "Shortcut", 4)
+    route = [first["id"], second["id"], last["id"]]
+    blocked = _build(client, record, entry_ids=route)
+    assert blocked.status_code == 409
+    assert [item["code"] for item in blocked.json()["detail"]["preflight"]["errors"]] == ["choose_recipe"]
+
+    response = _build(client, record, entry_ids=route, variant_ids=[chosen, None],
+                      cue_choices={"track0": first["id"]})
+    root, _, notes = _archive(response)
+    assert [mark.get("Start") for mark in root.findall(".//POSITION_MARK")] == ["2"]
+    assert "Chosen edge" in notes and "Other take" not in notes and "Shortcut" not in notes

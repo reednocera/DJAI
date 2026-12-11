@@ -6,7 +6,7 @@ const methods = { blend: 'Blend', loop_transition: 'Loop transition', echo_out: 
 const verification = { draft: 'Draft', auditioned: 'Auditioned', tested_by_ear: 'Tested by ear' };
 const defaultControls = { mode: 'discover', goal: 'maintain', max_tempo_pct: 8, max_key_shift: 2, allowed_methods: Object.keys(methods), avoid_used: false };
 
-export function createPreparation({ api, escape, icon, number, time, methodName, history, getTracks, notify, player, setsRoot, onChange, busy: appBusy, onInspect, onApprove, onExport }) {
+export function createPreparation({ api, escape, icon, number, time, methodName, history, getTracks, getFilteredIds, notify, player, setsRoot, onChange, busy: appBusy, onInspect, onApprove, onExport, onAutomation, onAddBranch }) {
   const host = document.createElement('div');
   host.className = 'preparation';
   const cueHost = document.createElement('div');
@@ -18,6 +18,7 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
     track: null, setId: '', sets: [], variants: [], cues: [], controls: { ...defaultControls },
     pool: 'all', candidates: new Set(), candidateQuery: '', poolOpen: false, chatOpen: false,
     sourceEntry: '', proposals: [], proposalErrors: [], openProposal: 0, message: '', draft: null,
+    direction: 'forward', bridgeTarget: '', bridges: [],
     assistant: null, plan: null, tab: 'sequence', busy: '', selectionVersion: 0, cueRequest: 0,
     setSearch: '', setTrack: '', cueTime: null, error: '', errorScope: '', hasProposed: false,
   };
@@ -117,6 +118,7 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
   function resetProposals() {
     state.selectionVersion++;
     state.proposals = [];
+    state.bridges = [];
     state.proposalErrors = [];
     state.openProposal = 0;
     state.hasProposed = false;
@@ -155,6 +157,7 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
   function candidatePool() {
     if (state.pool === 'custom') return getTracks().filter(item => state.candidates.has(item.id)).map(item => item.id);
     if (state.pool === 'set') return [...new Set(activeSet()?.entries.map(entry => entry.track_id) ?? [])];
+    if (state.pool === 'filtered') return getFilteredIds();
     return undefined;
   }
 
@@ -196,13 +199,15 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
     host.innerHTML = `<form id="transition-intent" class="intent-controls form-grid">
       <label>Mode<select name="mode">${selectOptions([['discover', 'Discover a track'], ['planned', 'Next in a set']], c.mode)}</select></label>
       <label>Goal<select name="goal">${selectOptions(Object.entries(goals), c.goal)}</select></label>
+      ${c.mode === 'discover' ? `<label>Direction<select name="direction">${selectOptions([['forward', 'Find next'], ['previous', 'Find previous'], ['bridge', 'Find bridge']], state.direction)}</select></label>` : ''}
+      ${c.mode === 'discover' && state.direction === 'bridge' ? `<label>Bridge destination<select name="bridge_target" required>${selectOptions([['', 'Choose a track'], ...getTracks().filter(item => item.id !== state.track.id).map(item => [item.id, item.title])], state.bridgeTarget)}</select></label>` : ''}
       <label class="span-two">Set context<select name="set_id">${selectOptions([['', 'Choose a set'], ...state.sets.map(item => [item.id, item.name])], state.setId)}</select></label>
       ${c.mode === 'planned' && occurrences.length > 1 ? `<label class="span-two">Outgoing occurrence<select name="source_entry_id">${selectOptions(occurrences.map(entry => [entry.id, `Track ${set.entries.indexOf(entry) + 1}`]), state.sourceEntry || occurrences[0].id)}</select></label>` : ''}
       ${c.mode === 'planned' ? `<p class="intent-context span-two muted">${plannedUnavailable ? 'Choose a set with this track followed by another entry.' : `Next in set · ${esc(track(plannedNext.track_id)?.title ?? 'Unavailable track')}`}</p>` : ''}
       <label>Max tempo change (%)<input name="max_tempo_pct" type="number" min="0" max="50" step="0.5" value="${c.max_tempo_pct}" required></label>
       <label>Max key shift (st)<input name="max_key_shift" type="number" min="0" max="12" step="1" value="${c.max_key_shift}" required></label>
       <fieldset class="span-two methods-picker"><legend>Allowed methods</legend>${Object.entries(methods).map(([value, label]) => `<label><input type="checkbox" name="allowed_methods" value="${value}" ${c.allowed_methods.includes(value) ? 'checked' : ''}> ${label}</label>`).join('')}</fieldset>
-      ${c.mode === 'discover' ? `<label class="span-two">Candidate pool<select name="pool">${selectOptions([['all', 'Entire library'], ['set', 'Selected set'], ['custom', 'Choose tracks']], state.pool)}</select></label>
+      ${c.mode === 'discover' ? `<label class="span-two">Candidate pool<select name="pool">${selectOptions([['all', 'Entire library'], ['filtered', 'Current collection filter'], ['set', 'Selected set'], ['custom', 'Choose tracks']], state.pool)}</select></label>
         ${state.pool === 'custom' ? `<details class="span-two candidate-search" id="candidate-picker" ${state.poolOpen ? 'open' : ''}><summary>Choose candidates · ${candidatePool().length} selected</summary><label>Search candidates<input id="candidate-query" type="search" value="${esc(state.candidateQuery)}"></label><div id="candidate-results"></div></details>` : ''}
         ${set ? `<label class="span-two checkbox-line"><input type="checkbox" name="avoid_used" ${c.avoid_used ? 'checked' : ''}> Exclude tracks already in this set</label>` : ''}
       ` : ''}
@@ -239,9 +244,15 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
 
   function renderProposals() {
     const warnings = state.proposalErrors.length ? `<ul class="warning-list proposal-warning">${state.proposalErrors.map(item => `<li>${esc(item.message ?? item)}</li>`).join('')}</ul>` : '';
+    if (state.bridges.length) return `<div class="recommendation-list">${warnings}${state.bridges.map(item => `
+      <article class="suggestion expanded"><div class="proposal-detail"><strong>${esc(track(item.track_id)?.title)}</strong>
+        <p>${esc(methodName(item.incoming.method))} in · ${esc(methodName(item.outgoing.method))} out</p>
+        ${listDetail('Cue evidence', [...(item.incoming.evidence ?? []), ...(item.outgoing.evidence ?? [])])}
+        ${button('add-branch', 'Add branch track', item.track_id, '', !activeSet() || activeSet().locked)}
+      </div></article>`).join('')}</div>`;
     if (!state.proposals.length) return warnings || (state.hasProposed ? '<p class="pane-message">No transitions fit these controls.</p>' : '');
     return `<div class="recommendation-list">${warnings}${state.proposals.map((item, index) => {
-      const target = track(item.target_id);
+      const target = track(state.controls.mode === 'discover' && state.direction === 'previous' ? item.source_id : item.target_id);
       const open = state.openProposal === index;
       return `<article class="suggestion ${open ? 'expanded' : ''}">
         <button class="suggestion-toggle" type="button" data-prep="proposal-toggle" data-value="${index}" aria-expanded="${open}">
@@ -261,6 +272,7 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
             ${button('load-staged-A', 'Load A', index, 'ghost', disabled())}
             ${button('load-staged-B', 'Load B', index, 'ghost', disabled())}
             ${button('edit-proposal', 'Edit', index, 'ghost', disabled())}
+            ${target ? button('add-branch', 'Add branch track', target.id, '', !activeSet() || activeSet().locked) : ''}
             ${button('save-proposal', 'Save alternative', index, 'ghost', disabled())}
             ${button('approve-proposal', 'Approve', index, 'primary', disabled())}
           </div>
@@ -277,9 +289,15 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
 
   async function findProposals() {
     const version = state.selectionVersion;
-    const result = await api('/discovery', { method: 'POST', body: formControls() });
+    const controls = formControls();
+    if (controls.mode === 'discover') {
+      controls.direction = state.direction;
+      if (state.direction === 'bridge') controls.target_id = state.bridgeTarget;
+    }
+    const result = await api('/discovery', { method: 'POST', body: controls });
     if (version !== state.selectionVersion) return;
     state.proposals = result.proposals;
+    state.bridges = result.bridges ?? [];
     state.proposalErrors = result.warnings ?? [];
     state.openProposal = 0;
     state.hasProposed = true;
@@ -400,6 +418,7 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
   }
 
   function chooseSet(id) {
+    if (state.setId === id) return;
     state.setId = id;
     state.sourceEntry = '';
     resetProposals();
@@ -599,7 +618,7 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
     showDialog(`<form id="variant-editor" data-id="${esc(id)}">${dialogHeader('Edit alternative')}
       <div class="form-grid">
         <label class="span-two">Name<input name="name" value="${esc(item.name ?? '')}" maxlength="120" required></label>
-        <label class="span-two">Verification<select name="status">${selectOptions(Object.entries(verification), item.status)}</select></label>
+        ${item.automation_revision ? '' : `<label class="span-two">Verification<select name="status">${selectOptions(Object.entries(verification), item.status)}</select></label>`}
         <label class="span-two">Notes<textarea name="notes" maxlength="4000" rows="3">${esc(item.notes ?? '')}</textarea></label>
       </div><p class="error-text workbench-error" hidden role="alert"></p>
       <div class="dialog-actions">${button('close', 'Cancel', '', 'ghost')}<button type="submit" class="button primary">Save alternative</button></div>
@@ -616,7 +635,7 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
       onChange();
     };
     const fields = Object.fromEntries(new FormData(form));
-    const before = { name: prior.name, notes: prior.notes, status: prior.status };
+    const before = { name: prior.name, notes: prior.notes, ...(prior.automation_revision ? {} : { status: prior.status }) };
     await patch(fields);
     history.record('transition alternative edit', () => patch(before), () => patch(fields));
     closeDialog();
@@ -744,9 +763,11 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
         case 'set-remove': void run('sets', () => removeEntry(value)); break;
         case 'set-export': void onExport(activeSet()); break;
         case 'inspect-entry': onInspect(value); break;
+        case 'add-branch': void onAddBranch?.(value); break;
         case 'variant-stage': {
           const variant = state.variants.find(item => item.id === value);
-          if (variant) stage(variant.proposal ?? variant);
+          if (variant?.automation_revision) void onAutomation?.(variant);
+          else if (variant) stage(variant.proposal ?? variant);
           break;
         }
         case 'variant-edit': showVariantEditor(value); break;
@@ -804,6 +825,8 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
       chooseSet(control.value);
       return;
     } else if (control.name === 'source_entry_id') state.sourceEntry = control.value;
+    else if (control.name === 'direction') state.direction = control.value;
+    else if (control.name === 'bridge_target') state.bridgeTarget = control.value;
     else if (control.name === 'pool') state.pool = control.value;
     else if (control.name === 'allowed_methods') {
       state.controls.allowed_methods = [...host.querySelectorAll('[name="allowed_methods"]:checked')].map(input => input.value);
@@ -841,6 +864,8 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
 
   return {
     host, cueHost, setTrack, refresh, showSets: renderSets, renderCues, showAssistantSettings,
+    get sets() { return state.sets; },
+    chooseSet,
     tested: id => state.variants.some(item => item.status === 'tested_by_ear' && [item.source_id, item.target_id].includes(id)),
     withCues: item => item && { ...item, cues: state.track?.id === item.id ? state.cues : item.cues },
     get busy() { return Boolean(state.busy); },

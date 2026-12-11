@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+from shutil import rmtree
 from tempfile import TemporaryDirectory
 from threading import Event, Lock
 from typing import Annotated, Literal, NamedTuple
@@ -130,9 +131,14 @@ def render_clip(source: Source, clip: dict, output: Path, cancel: Event):
 
 
 class RehearsalService:
+    artifacts = ("a.wav", "b.wav")
+    cache_name = "rehearsal-cache"
+    render_version = RENDER_VERSION
+    cache_budget_bytes = None
+
     def __init__(self, media: MediaService):
         self.media = media
-        self.cache = media.store.directory / "rehearsal-cache" / RENDER_VERSION
+        self.cache = media.store.directory / self.cache_name / self.render_version
         self._jobs = {}
         self._lock = Lock()
         self._worker = ThreadPoolExecutor(max_workers=2, thread_name_prefix="djai-rehearsal")
@@ -147,7 +153,7 @@ class RehearsalService:
 
     def _cached(self, job_id):
         folder = self.cache / job_id
-        if not all((folder / f"{side}.wav").is_file() for side in ("a", "b")):
+        if not all((folder / filename).is_file() for filename in self.artifacts):
             return None
         try:
             return json.loads((folder / "rehearsal.json").read_text(encoding="utf-8"))
@@ -193,6 +199,10 @@ class RehearsalService:
         for side, label in (("source", "a"), ("target", "b")):
             data[side]["audio_url"] = f"/api/rehearsals/{job_id}/audio/{label}"
         data.update(id=job_id, status="pending", error=None)
+        return self.submit(data, source, target)
+
+    def submit(self, data, source, target):
+        job_id = data["id"]
         with self._lock:
             if cached := self._cached(job_id):
                 return cached
@@ -210,6 +220,37 @@ class RehearsalService:
             self._worker.submit(self._render, job, source, target)
             return data.copy()
 
+    def render_artifacts(self, job, source, target, pending):
+        return {
+            "source": render_clip(source, job.data["source"], pending / "a.wav", job.cancel),
+            "target": render_clip(target, job.data["target"], pending / "b.wav", job.cancel),
+        }
+
+    def prune_cache(self, keep):
+        if self.cache_budget_bytes is None:
+            return
+        cached = []
+        for folder in self.cache.iterdir():
+            if not REHEARSAL_ID.fullmatch(folder.name) or folder.is_symlink():
+                continue
+            try:
+                manifest = (folder / "rehearsal.json").stat()
+                size = sum((folder / name).stat().st_size for name in self.artifacts)
+                cached.append((manifest.st_mtime_ns, size, folder))
+            except OSError:
+                continue
+        remaining = sum(size for _, size, _ in cached)
+        for _, size, folder in sorted(cached):
+            if remaining <= self.cache_budget_bytes:
+                break
+            if folder.name == keep:
+                continue
+            try:
+                rmtree(folder)
+                remaining -= size
+            except OSError:
+                continue
+
     def _render(self, job, source, target):
         with self._lock:
             if job.cancel.is_set():
@@ -220,18 +261,18 @@ class RehearsalService:
             self.cache.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(prefix=".pending-", dir=self.cache) as directory:
                 pending = Path(directory)
-                side_a = render_clip(source, job.data["source"], pending / "a.wav", job.cancel)
-                side_b = render_clip(target, job.data["target"], pending / "b.wav", job.cancel)
-                ready = {**job.data, "status": "ready", "source": side_a, "target": side_b}
+                rendered = self.render_artifacts(job, source, target, pending)
+                ready = {**job.data, **rendered, "status": "ready"}
                 (pending / "rehearsal.json").write_text(json.dumps(ready), encoding="utf-8")
                 with self._lock:
                     if job.cancel.is_set():
                         return
                     destination = self.cache / job_id
                     destination.mkdir(exist_ok=True)
-                    for filename in ("a.wav", "b.wav", "rehearsal.json"):
+                    for filename in (*self.artifacts, "rehearsal.json"):
                         (pending / filename).replace(destination / filename)
                     self._jobs.pop(job_id, None)
+                    self.prune_cache(job_id)
         except (AudioError, OSError, ValueError, EOFError, wave.Error) as exc:
             with self._lock:
                 if not job.cancel.is_set():

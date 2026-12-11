@@ -1,6 +1,6 @@
 """Persist set occurrences, cue points and independent transition variants."""
 
-from collections import defaultdict
+from collections import defaultdict, deque
 import json
 from typing import Annotated, Literal
 
@@ -27,6 +27,19 @@ CREATE TABLE IF NOT EXISTS set_entries (
 );
 CREATE INDEX IF NOT EXISTS set_entries_order ON set_entries(set_id, position);
 CREATE INDEX IF NOT EXISTS set_entries_track ON set_entries(track_id);
+CREATE TABLE IF NOT EXISTS detached_occurrences (
+    entry_id TEXT PRIMARY KEY REFERENCES set_entries(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS occurrence_edges (
+    id TEXT PRIMARY KEY,
+    set_id TEXT NOT NULL REFERENCES named_sets(id) ON DELETE CASCADE,
+    source_entry_id TEXT NOT NULL REFERENCES set_entries(id) ON DELETE CASCADE,
+    target_entry_id TEXT NOT NULL REFERENCES set_entries(id) ON DELETE CASCADE,
+    CHECK (source_entry_id <> target_entry_id),
+    UNIQUE (set_id, source_entry_id, target_entry_id)
+);
+CREATE INDEX IF NOT EXISTS occurrence_edges_source ON occurrence_edges(source_entry_id);
+CREATE INDEX IF NOT EXISTS occurrence_edges_target ON occurrence_edges(target_entry_id);
 CREATE TRIGGER IF NOT EXISTS set_entries_track_removed AFTER DELETE ON set_entries
 WHEN OLD.position IS NOT NULL
 BEGIN
@@ -93,6 +106,13 @@ class SetPatch(StrictRequest):
 class EntryRequest(StrictRequest):
     track_id: Reference
     entry_id: Reference | None = None
+    revision: Revision | None = None
+    detached: bool = False
+
+
+class EdgeRequest(StrictRequest):
+    source_entry_id: Reference
+    target_entry_id: Reference
     revision: Revision | None = None
 
 
@@ -290,18 +310,86 @@ def _get_variant(connection, variant_id: str) -> dict:
     return _variant_row(row)
 
 
-def _validate_context(connection, request: VariantRequest) -> None:
+def _graph_entries(connection, set_id: str) -> list[tuple]:
+    return connection.execute(
+        """SELECT entry.id, entry.track_id, entry.position, tracks.data
+           FROM set_entries AS entry JOIN tracks ON tracks.id = entry.track_id
+           WHERE entry.set_id = ? AND (entry.position IS NOT NULL OR
+               EXISTS (SELECT 1 FROM detached_occurrences WHERE entry_id = entry.id))
+           ORDER BY entry.position IS NULL, entry.position, entry.rowid""",
+        (set_id,),
+    ).fetchall()
+
+
+def _graph(connection, record: dict) -> dict:
+    set_id = record["id"]
+    nodes = []
+    for entry_id, track_id, position, data in _graph_entries(connection, set_id):
+        track = json.loads(data)
+        nodes.append({"id": entry_id, "track_id": track_id,
+                      "position": len(nodes) if position is not None else None,
+                      "title": track.get("title", ""), "artist": track.get("artist", "")})
+    node_ids = {node["id"] for node in nodes}
+    primary = [entry["id"] for entry in record["entries"]]
+    implicit_pairs = dict.fromkeys(zip(primary, primary[1:]))
+    variants_by_pair = defaultdict(list)
+    for variant in list_variants(connection, set_id):
+        source, target = variant.get("source_entry_id"), variant.get("target_entry_id")
+        if source in node_ids and target in node_ids:
+            variants_by_pair[source, target].append(variant)
+    explicit_ids = {
+        (source, target): edge_id for edge_id, source, target in connection.execute(
+            "SELECT id, source_entry_id, target_entry_id FROM occurrence_edges WHERE set_id = ? ORDER BY rowid",
+            (set_id,),
+        ) if source in node_ids and target in node_ids
+    }
+    edges = []
+    for source, target in dict.fromkeys((*implicit_pairs, *explicit_ids, *variants_by_pair)):
+        explicit_id = explicit_ids.get((source, target))
+        edges.append({"id": explicit_id or f"implicit:{source}:{target}",
+                      "source_entry_id": source, "target_entry_id": target,
+                      "implicit": explicit_id is None, "variants": variants_by_pair.get((source, target), [])})
+    return {"set_id": set_id, "revision": record["revision"], "nodes": nodes, "edges": edges}
+
+
+def _graph_edge(graph: dict, source: str, target: str) -> dict | None:
+    return next((edge for edge in graph["edges"] if
+                 edge["source_entry_id"] == source and edge["target_entry_id"] == target), None)
+
+
+def _check_graph_cycle(graph: dict) -> None:
+    incoming = dict.fromkeys((node["id"] for node in graph["nodes"]), 0)
+    outgoing = defaultdict(list)
+    for edge in graph["edges"]:
+        source, target = edge["source_entry_id"], edge["target_entry_id"]
+        outgoing[source].append(target)
+        incoming[target] += 1
+    available = deque(node for node, degree in incoming.items() if degree == 0)
+    visited = 0
+    while available:
+        source = available.popleft()
+        visited += 1
+        for target in outgoing[source]:
+            incoming[target] -= 1
+            if not incoming[target]:
+                available.append(target)
+    if visited != len(incoming):
+        raise HTTPException(409, "This change would create a cycle in the set graph.")
+
+
+def _validate_context(connection, request: VariantRequest) -> dict | None:
     if request.set_id is None:
         if request.source_entry_id is not None or request.target_entry_id is not None:
             raise HTTPException(422, "Choose the set for these occurrences.")
         return
     record = get_set(connection, request.set_id)
-    entries = {entry["id"]: entry["track_id"] for entry in record["entries"]}
+    entries = {entry_id: track_id for entry_id, track_id, *_ in _graph_entries(connection, request.set_id)}
     for entry_id, track_id in (
         (request.source_entry_id, request.source_id), (request.target_entry_id, request.target_id),
     ):
         if entry_id is not None and entries.get(entry_id) != track_id:
             raise HTTPException(422, "The selected occurrence must belong to the set and match its track.")
+    return record
 
 
 def _validate_proposal(request: VariantRequest, source: dict, target: dict) -> None:
@@ -366,6 +454,54 @@ def register_preparation(app: FastAPI, store: Store) -> None:
         with store.connection() as connection:
             return get_set(connection, set_id)
 
+    @app.get("/api/sets/{set_id}/graph")
+    def read_graph(set_id: str):
+        with store.connection() as connection:
+            return _graph(connection, get_set(connection, set_id))
+
+    @app.post("/api/sets/{set_id}/edges", status_code=201)
+    def connect_occurrences(set_id: str, request: EdgeRequest):
+        with store.connection(write=True) as connection:
+            record = get_set(connection, set_id)
+            graph = _graph(connection, record)
+            source, target = request.source_entry_id, request.target_entry_id
+            nodes = {node["id"] for node in graph["nodes"]}
+            if source == target or not {source, target} <= nodes:
+                raise HTTPException(422, "Choose two distinct occurrences in this set.")
+            existing = _graph_edge(graph, source, target)
+            if existing and not existing["implicit"]:
+                return graph
+            _check_revision(record, request.revision)
+            _check_lock(record)
+            connection.execute(
+                "INSERT INTO occurrence_edges (id, set_id, source_entry_id, target_entry_id) VALUES (?, ?, ?, ?)",
+                (identifier(), set_id, source, target),
+            )
+            graph = _graph(connection, record)
+            if existing is None:
+                _check_graph_cycle(graph)
+            _touch_set(connection, record)
+            graph["revision"] = record["revision"] + 1
+            return graph
+
+    @app.delete("/api/sets/{set_id}/edges/{edge_id}")
+    def disconnect_occurrences(set_id: str, edge_id: str, revision: int | None = None):
+        with store.connection(write=True) as connection:
+            record = get_set(connection, set_id)
+            _check_revision(record, revision)
+            _check_lock(record)
+            edge = connection.execute(
+                "SELECT source_entry_id, target_entry_id FROM occurrence_edges WHERE set_id = ? AND id = ?",
+                (set_id, edge_id),
+            ).fetchone()
+            if edge is None:
+                raise HTTPException(404, "Explicit connection not found.")
+            if list_variants(connection, set_id, *edge):
+                raise HTTPException(409, "This connection has saved transition recipes.")
+            connection.execute("DELETE FROM occurrence_edges WHERE id = ?", (edge_id,))
+            _touch_set(connection, record)
+            return _graph(connection, get_set(connection, set_id))
+
     @app.patch("/api/sets/{set_id}")
     def update_set(set_id: str, patch: SetPatch):
         changes = _changes(patch)
@@ -381,6 +517,7 @@ def register_preparation(app: FastAPI, store: Store) -> None:
                     if changes.get("locked") is not False:
                         _check_lock(record)
                     _reorder(connection, set_id, entry_ids)
+                    _check_graph_cycle(_graph(connection, get_set(connection, set_id)))
                     _touch_set(connection, {**record, **changes})
                     return get_set(connection, set_id)
             if any(record[field] != value for field, value in changes.items()):
@@ -401,25 +538,37 @@ def register_preparation(app: FastAPI, store: Store) -> None:
             record = get_set(connection, set_id)
             _check_revision(record, request.revision)
             _check_lock(record)
-            if len(record["entries"]) >= 5000:
+            active_count = connection.execute(
+                """SELECT count(*) FROM set_entries AS entry WHERE set_id = ? AND
+                   (position IS NOT NULL OR EXISTS (SELECT 1 FROM detached_occurrences WHERE entry_id = entry.id))""",
+                (set_id,),
+            ).fetchone()[0]
+            if active_count >= 5000:
                 raise HTTPException(409, "This set already contains 5000 track occurrences.")
             require_track(connection, request.track_id)
-            position = connection.execute(
+            position = None if request.detached else connection.execute(
                 "SELECT coalesce(max(position) + 1, 0) FROM set_entries WHERE set_id = ?", (set_id,),
             ).fetchone()[0]
+            entry_id = request.entry_id or identifier()
             if request.entry_id is None:
                 connection.execute(
                     "INSERT INTO set_entries (id, set_id, track_id, position) VALUES (?, ?, ?, ?)",
-                    (identifier(), set_id, request.track_id, position),
+                    (entry_id, set_id, request.track_id, position),
                 )
             else:
                 restored = connection.execute(
                     """UPDATE set_entries SET position = ?
                        WHERE id = ? AND set_id = ? AND track_id = ? AND position IS NULL""",
-                    (position, request.entry_id, set_id, request.track_id),
+                    (position, entry_id, set_id, request.track_id),
                 ).rowcount
                 if not restored:
                     raise HTTPException(422, "The occurrence cannot be restored to this set.")
+            if request.detached:
+                connection.execute("INSERT OR IGNORE INTO detached_occurrences (entry_id) VALUES (?)", (entry_id,))
+            elif request.entry_id is not None:
+                connection.execute("DELETE FROM detached_occurrences WHERE entry_id = ?", (entry_id,))
+            if request.entry_id is not None:
+                _check_graph_cycle(_graph(connection, get_set(connection, set_id)))
             _touch_set(connection, record)
             return get_set(connection, set_id)
 
@@ -433,6 +582,11 @@ def register_preparation(app: FastAPI, store: Store) -> None:
                 "UPDATE set_entries SET position = NULL WHERE set_id = ? AND id = ? AND position IS NOT NULL",
                 (set_id, entry_id),
             ).rowcount
+            if not removed:
+                removed = connection.execute(
+                    "DELETE FROM detached_occurrences WHERE entry_id = ? AND entry_id IN "
+                    "(SELECT id FROM set_entries WHERE set_id = ?)", (entry_id, set_id),
+                ).rowcount
             if not removed:
                 raise HTTPException(404, "Set occurrence not found.")
             _touch_set(connection, record)
@@ -486,7 +640,7 @@ def register_preparation(app: FastAPI, store: Store) -> None:
         with store.connection(write=True) as connection:
             source, target = (require_track(connection, track_id)
                               for track_id in (request.source_id, request.target_id))
-            _validate_context(connection, request)
+            record = _validate_context(connection, request)
             if source["id"] == target["id"] and (
                 not request.source_entry_id or not request.target_entry_id
                 or request.source_entry_id == request.target_entry_id
@@ -500,6 +654,11 @@ def register_preparation(app: FastAPI, store: Store) -> None:
                 if not match:
                     raise HTTPException(422, "The saved transition does not match the selected tracks.")
             _validate_proposal(request, source, target)
+            creates_edge = bool(record and request.source_entry_id and request.target_entry_id and not _graph_edge(
+                _graph(connection, record), request.source_entry_id, request.target_entry_id,
+            ))
+            if creates_edge:
+                _check_lock(record)
             stamp = now()
             variant = {
                 **request.model_dump(), "id": identifier(), "status": "draft", "created_at": stamp,
@@ -514,6 +673,9 @@ def register_preparation(app: FastAPI, store: Store) -> None:
                 (variant["id"], source["id"], target["id"], request.set_id, request.source_entry_id,
                  request.target_entry_id, request.legacy_transition_id, json.dumps(variant)),
             )
+            if creates_edge:
+                _check_graph_cycle(_graph(connection, record))
+                _touch_set(connection, record)
             return variant
 
     @app.patch("/api/transition-variants/{variant_id}")
@@ -523,6 +685,8 @@ def register_preparation(app: FastAPI, store: Store) -> None:
             changes["notes"] = changes["notes"].strip()
         with store.connection(write=True) as connection:
             variant = _get_variant(connection, variant_id)
+            if variant.get("automation_revision") and "status" in changes:
+                raise HTTPException(409, "Rehearse the current automation revision to change verification.")
             stamp = now()
             if "status" in changes and changes["status"] != variant["status"]:
                 changes["verification_updated_at"] = stamp
@@ -533,6 +697,13 @@ def register_preparation(app: FastAPI, store: Store) -> None:
     @app.delete("/api/transition-variants/{variant_id}", status_code=204)
     def delete_variant(variant_id: str):
         with store.connection(write=True) as connection:
-            _get_variant(connection, variant_id)
+            variant = _get_variant(connection, variant_id)
+            set_id = variant["set_id"]
+            source, target = variant["source_entry_id"], variant["target_entry_id"]
+            record = get_set(connection, set_id) if set_id and source and target else None
+            edge = _graph_edge(_graph(connection, record), source, target) if record else None
             connection.execute("DELETE FROM transition_variants WHERE id = ?", (variant_id,))
+            if edge and not _graph_edge(_graph(connection, record), source, target):
+                _check_lock(record)
+                _touch_set(connection, record)
         return Response(status_code=204)

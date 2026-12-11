@@ -4,6 +4,11 @@ import { createPlayer } from './player.js';
 import { createHistory } from './history.js';
 import { createPreparation } from './preparation.js';
 import { createExportWizard } from './export-ui.js';
+import { createActiveSet } from './active-set.js';
+import { createAutomation } from './automation.js';
+import { createRouteTools } from './route-ui.js';
+import { createDraftDialog } from './draft-ui.js';
+import { createCollectionTools } from './collection-tools.js';
 
 const icons = {
   mark: '<path d="M3 12h3l2.6-5 3.3 10 3.4-13 2.5 8H21"/>',
@@ -49,6 +54,12 @@ const state = {
   graphFocus: null,
   query: '',
   trackFilter: 'all',
+  classification: { categories: [], tracks: {}, playlists: [] },
+  classFilter: '',
+  playlistFilter: '',
+  collectionSelection: new Set(),
+  filteredTrackIds: [],
+  trackDetails: false,
   sort: { key: 'title', ascending: true },
   layout: { library: 29, suggestions: 26, details_open: false },
   loading: true,
@@ -159,13 +170,9 @@ function renderHeading() {
     approved: ['Approved transitions', 'Review the transition recipes saved for your set.'],
   };
   const [title, description] = headings[state.route];
-  const total = state.tracks.length;
-  const connect = !['library', 'sets'].includes(state.route) && state.tracks.length > 1
+  const connect = ['graph', 'approved'].includes(state.route) && state.tracks.length > 1
     ? `<button class="button" type="button" data-action="connect" ${state.busy ? 'disabled' : ''}>${icon('branch')} Connect tracks</button>` : '';
-  $('#page-title').innerHTML = `<div><h1>${title}</h1>${description ? `<p>${description}</p>` : ''}</div><div class="heading-actions">${
-    state.route === 'workspace' && !state.loading && !state.dataError
-      ? `<span class="workspace-count"><strong>${total}</strong> ${total === 1 ? 'track' : 'tracks'}</span>` : ''
-  }${['workspace', 'sets', 'graph', 'approved'].includes(state.route) ? `<div class="history-actions">${['undo', 'redo'].map(direction => {
+  $('#page-title').innerHTML = `<div><h1>${title}</h1>${description ? `<p>${description}</p>` : ''}</div><div class="heading-actions">${['workspace', 'sets', 'graph', 'approved'].includes(state.route) ? `<div class="history-actions">${['undo', 'redo'].map(direction => {
     const label = history.next(direction);
     const title = label ? `${direction === 'undo' ? 'Undo' : 'Redo'} ${label}` : direction === 'undo' ? 'Undo' : 'Redo';
     return `<button type="button" class="button icon-button" data-action="${direction}" aria-label="${escape(title)}" title="${escape(title)}" ${!label || history.pending || state.busy ? 'disabled' : ''}>${icon(direction)}</button>`;
@@ -230,52 +237,80 @@ function emptyPanel(symbol, title, copy, actions = '') {
 
 function renderWorkspace() {
   const track = trackById(state.selection);
-  if (!$('#workspace .workspace-grid')) {
-    $('#workspace').innerHTML = `<div class="workspace-grid">
-      <aside class="panel library-panel" aria-label="Track library"><div class="panel-heading"><h2>Track library</h2><span id="library-count" class="count"></span></div>
-        <div class="library-toolbar"><label class="search-box">${icon('search')}<input id="track-search" type="search" placeholder="Search tracks" aria-label="Search tracks"></label>
-          <select id="track-filter" aria-label="Filter tracks"><option value="all">All tracks</option><option value="analyzed">Analyzed</option><option value="sections">Model sections</option><option value="tested">Tested by ear</option><option value="unavailable">Audio unavailable</option><option value="demo">Demo</option></select>
-        </div><div id="track-list" class="track-list" tabindex="0" aria-label="Track table"></div><div id="library-footer" class="library-footer"></div>
+  if (!$('#workspace .set-workspace')) {
+    $('#workspace').innerHTML = `<div class="set-workspace">
+      <div id="active-set-slot"></div>
+      <aside class="panel collection-panel" aria-label="Collection">
+        <div class="panel-heading collection-heading"><h2>Collection</h2><span id="library-count" class="count"></span>
+          <div class="library-toolbar"><label class="search-box">${icon('search')}<input id="track-search" type="search" placeholder="Search tracks" aria-label="Search tracks"></label>
+            <select id="class-filter" aria-label="Filter by classification"></select>
+            <select id="playlist-filter" aria-label="Filter by smart playlist" hidden></select>
+            <details class="columns-menu"><summary>Columns</summary><div id="column-controls"></div></details>
+            <button class="button" type="button" data-action="collection-tools">Collection tools</button>
+          </div>
+        </div>
+        <div id="track-list" class="track-list collection-scroll" tabindex="0" aria-label="Track table"></div>
+        <div id="library-footer" class="library-footer"></div>
       </aside>
-      ${splitter('library', 'track library')}
-      <section id="track-inspector" class="panel inspector" aria-label="Track analysis"><div id="track-summary"></div><div id="player-slot"></div><div id="cue-slot"></div></section>
-      ${splitter('suggestions', 'transition planning')}
-      <aside class="panel recommendations" aria-label="Transition planning"><div class="panel-heading"><h2>Transition planning</h2>${icon('branch')}</div><div id="preparation-slot"></div></aside>
+      <section id="track-inspector" class="panel inspector workspace-track-inspector" aria-label="Track details" hidden>
+        <div class="panel-heading"><h2>Track details</h2><button type="button" class="button ghost" data-action="close-track-details">Close</button></div>
+        <div id="track-summary"></div>
+        <div id="player-slot"></div>
+        <div id="cue-slot"></div>
+        <details class="workspace-assistant"><summary>Transition planning</summary><div id="preparation-slot"></div></details>
+      </section>
     </div>`;
+    $('#active-set-slot').append(activeSet.root);
     $('#player-slot').append(playerHost);
     $('#preparation-slot').append(preparation.host);
     $('#cue-slot').append(preparation.cueHost);
-    installSplitters();
   }
-  $('#workspace .workspace-grid').classList.toggle('has-track', Boolean(track));
   $('#track-search').value = state.query;
   $('#track-search').disabled = !state.tracks.length;
-  $('#track-filter').value = state.trackFilter;
-  $('#track-filter').disabled = !state.tracks.length;
+  $('#class-filter').innerHTML = `<option value="">All classifications</option><option value="unclassified">Unclassified</option>
+    ${state.classification.categories.map(category => `<option value="${escape(category.id)}">${escape(category.name)}</option>`).join('')}`;
+  $('#class-filter').value = state.classFilter;
+  const playlists = $('#playlist-filter');
+  playlists.hidden = !state.classification.playlists.length;
+  playlists.innerHTML = `<option value="">All playlists</option>${state.classification.playlists.map(item =>
+    `<option value="${escape(item.id)}">${escape(item.name)}</option>`).join('')}`;
+  playlists.value = state.playlistFilter;
+  $('#class-filter').disabled = !state.tracks.length;
+  $('#column-controls').innerHTML = trackColumns.filter(([key]) => !initialColumns.includes(key)).map(([key, label]) =>
+    `<label><input type="checkbox" data-column="${key}" ${extraColumns.has(key) ? 'checked' : ''}> ${label}</label>`).join('');
   $('#library-count').textContent = state.tracks.length;
-  const importButton = `<button type="button" class="button primary" data-action="import" ${state.busy ? 'disabled' : ''}>${icon('plus')} Browse audio</button>`;
-  const demoButton = `<button type="button" class="button ghost" data-action="demo" ${state.busy ? 'disabled' : ''}>${state.busy === 'demo' ? 'Loading demo…' : 'Load demo set'} ${icon('arrow')}</button>`;
-  $('#track-summary').innerHTML = track ? renderTrack(track) : `<div class="import-stage" data-drop-target>
-    <div class="import-art" aria-hidden="true"><div class="import-art-grid"></div><span>${icon('upload')}</span></div>
-    <h2>Bring your tracks in</h2><p>Drop audio files here to analyze tempo, key, and structure.</p>
-    <div class="empty-actions">${importButton}${demoButton}</div>
-    ${state.busy === 'import' ? '<p role="status" class="importing">Analyzing audio…</p>' : ''}
+  $('#library-footer').hidden = Boolean(state.tracks.length);
+  $('#library-footer').innerHTML = state.tracks.length ? '' : `<div class="empty-actions">
+    <button type="button" class="button primary" data-action="import">${icon('plus')} Browse audio</button>
+    <button type="button" class="button ghost" data-action="demo" ${state.busy ? 'disabled' : ''}>${state.busy === 'demo' ? 'Loading demo…' : 'Load demo library'}</button>
   </div>`;
-  $('#library-footer').hidden = !state.tracks.length;
-  $('#library-footer').innerHTML = state.tracks.length ? demoButton : '';
-  $('#player-slot').hidden = !track;
-  $('#cue-slot').hidden = !track;
+  $('#track-inspector').hidden = !track || !state.trackDetails;
+  $('#track-summary').innerHTML = track ? `
+    <div class="track-context-actions">
+      <button class="button" type="button" data-action="load-A" data-id="${escape(track.id)}">Load A</button>
+      <button class="button" type="button" data-action="load-B" data-id="${escape(track.id)}">Load B</button>
+      <button class="button" type="button" data-action="add-to-set" data-id="${escape(track.id)}" ${activeSet.canAdd ? '' : 'disabled'}>Add to set</button>
+      <button class="button" type="button" data-action="track-classification" data-id="${escape(track.id)}">Edit classification</button>
+    </div>${renderTrack(track)}` : '';
   preparation.setTrack(track ?? null);
   player.setTrack(preparation.withCues(track) ?? null);
   renderTrackList();
 }
 
+const initialColumns = ['title', 'artist', 'classification', 'bpm', 'key'];
+const extraColumns = new Set();
+try {
+  for (const key of JSON.parse(localStorage.getItem('djai.extra-columns') || '[]')) extraColumns.add(key);
+} catch { /* Column preferences are optional. */ }
+const classRecord = track => state.classification.tracks[track.id];
+const className = id => state.classification.categories.find(category => category.id === id)?.name;
 const trackColumns = [
-  ['title', 'Title', track => track.title], ['artist', 'Artist', track => track.artist],
-  ['version', 'Version', track => track.version], ['bpm', 'BPM', track => track.performance_bpm ?? track.bpm],
-  ['key', 'Key', track => track.performance_camelot || track.key_camelot || track.key],
-  ['energy', 'Energy', track => track.energy], ['analysis', 'Analysis', analysisStatus],
-  ['tested', 'Tested', track => preparation.tested(track.id) ? 'Yes' : '—'],
+  ['title', 'Track', track => track.title], ['artist', 'Artist', track => track.artist],
+  ['classification', 'Classification', track => className(classRecord(track)?.primary) ?? 'Unclassified'],
+  ['bpm', 'BPM', track => track.bpm], ['key', 'Key', track => track.key],
+  ['energy', 'Energy', track => track.energy], ['familiarity', 'Familiarity', track => track.familiarity],
+  ['duration', 'Duration', track => track.duration], ['version', 'Version', track => track.version],
+  ['analysis', 'Analysis', analysisStatus], ['tested', 'Tested', track => preparation.tested(track.id) ? 'Yes' : '—'],
 ];
 
 function analysisStatus(track) {
@@ -288,21 +323,20 @@ function renderTrackList() {
   const root = $('#track-list');
   if (!root) return;
   if (!state.tracks.length) {
-    root.innerHTML = '<p class="library-empty">Your imported tracks will appear here.</p>';
+    root.innerHTML = '<p class="library-empty">Imported tracks appear here.</p>';
     return;
   }
   const query = state.query.trim().toLocaleLowerCase();
-  const tests = {
-    all: () => true,
-    analyzed: track => ['Basic', 'Model'].includes(analysisStatus(track)),
-    sections: track => analysisStatus(track) === 'Model',
-    tested: track => preparation.tested(track.id),
-    unavailable: track => !track.is_demo && ['missing', 'changed', 'unavailable'].includes(state.media.get(track.id)),
-    demo: track => track.is_demo,
-  };
-  const tracks = state.tracks.filter(track => tests[state.trackFilter](track) &&
-    [track.title, track.artist, track.version, track.genre, track.key, track.key_camelot, track.performance_camelot]
-      .some(value => String(value ?? '').toLocaleLowerCase().includes(query)));
+  const playlist = state.classification.playlists.find(item => item.id === state.playlistFilter);
+  const members = playlist ? new Set(playlist.track_ids) : null;
+  const tracks = state.tracks.filter(track => {
+    const record = classRecord(track);
+    const categoryMatch = !state.classFilter || (state.classFilter === 'unclassified' ? !record?.primary
+      : record?.primary === state.classFilter || record?.secondary?.includes(state.classFilter));
+    return categoryMatch && (!members || members.has(track.id)) && [track.title, track.artist, track.version, track.genre, track.key, className(record?.primary)]
+      .some(value => String(value ?? '').toLocaleLowerCase().includes(query));
+  });
+  const columns = trackColumns.filter(([key]) => initialColumns.includes(key) || extraColumns.has(key));
   const value = trackColumns.find(([key]) => key === state.sort.key)[2];
   tracks.sort((a, b) => {
     const left = value(a);
@@ -312,57 +346,55 @@ function renderTrackList() {
       ? left - right : String(left).localeCompare(String(right), undefined, { numeric: true, sensitivity: 'base' });
     return (state.sort.ascending ? order : -order) || String(a.title).localeCompare(String(b.title));
   });
-  root.innerHTML = `<table class="library-table">
-    <thead><tr>${trackColumns.map(([key, label]) => {
+  state.filteredTrackIds = tracks.map(track => track.id);
+  const rowHeight = 34;
+  const start = tracks.length > 150 ? Math.max(0, Math.floor(root.scrollTop / rowHeight) - 8) : 0;
+  const stop = tracks.length > 150 ? Math.min(tracks.length, start + Math.ceil(root.clientHeight / rowHeight) + 24) : tracks.length;
+  const spacer = rows => rows > 0
+    ? `<tr aria-hidden="true" class="collection-spacer"><td colspan="${columns.length}" style="height:${rows * rowHeight}px"></td></tr>`
+    : '';
+  root.innerHTML = `<table class="library-table collection-table" aria-rowcount="${tracks.length + 1}">
+    <thead><tr>${columns.map(([key, label]) => {
       const sorted = state.sort.key === key;
-      return `<th scope="col" ${sorted ? `aria-sort="${state.sort.ascending ? 'ascending' : 'descending'}"` : ''}><button type="button" data-action="sort-tracks" data-id="${key}">${label}${sorted ? `<span aria-hidden="true"> ${state.sort.ascending ? '↑' : '↓'}</span>` : ''}</button></th>${key === 'title' ? '<th scope="col">Deck</th>' : ''}`;
+      return `<th scope="col" ${sorted ? `aria-sort="${state.sort.ascending ? 'ascending' : 'descending'}"` : ''}><button type="button" data-action="sort-tracks" data-id="${key}">${label}${sorted ? `<span aria-hidden="true"> ${state.sort.ascending ? '↑' : '↓'}</span>` : ''}</button></th>`;
     }).join('')}</tr></thead>
-    <tbody>${tracks.map(track => `<tr class="${track.id === state.selection ? 'track-selected' : ''}">
-      <td><button class="table-track-name" type="button" data-action="select" data-id="${escape(track.id)}" aria-pressed="${track.id === state.selection}">${escape(track.title)}</button></td>
-      <td><div class="deck-load-buttons">${['A', 'B'].map(deck => `<button class="button" type="button" aria-label="Load ${escape(track.title)} on deck ${deck}" title="Load to deck ${deck}" data-action="load-${deck}" data-id="${escape(track.id)}">${deck}</button>`).join('')}</div></td>
-      ${trackColumns.slice(1).map(([key, , read]) => `<td class="${['bpm', 'key', 'energy'].includes(key) ? 'mono' : ''}" title="${escape(read(track))}">${escape(typeof read(track) === 'number' ? number(read(track)) : read(track) || '—')}</td>`).join('')}
-    </tr>`).join('')}</tbody>
+    <tbody>${spacer(start)}${tracks.slice(start, stop).map((track, index) => `<tr aria-rowindex="${start + index + 2}" data-drag-track="${escape(track.id)}" draggable="true" class="${state.collectionSelection.has(track.id) || (track.id === state.selection && state.trackDetails) ? 'track-selected' : ''}">
+      ${columns.map(([key, , read]) => {
+        if (key === 'title') return `<td><button class="table-track-name" type="button" draggable="true" data-action="select" data-id="${escape(track.id)}">${escape(track.title)}</button></td>`;
+        if (key === 'classification' && state.classification.categories.length) {
+          const record = classRecord(track);
+          return `<td><select class="classification-cell" data-classify="${escape(track.id)}" aria-label="Classify ${escape(track.title)}" ${record?.locked ? 'disabled' : ''}><option value="">Unclassified</option>
+            ${state.classification.categories.map(category => `<option value="${escape(category.id)}" ${record?.primary === category.id ? 'selected' : ''}>${escape(category.name)}</option>`).join('')}
+          </select></td>`;
+        }
+        const data = read(track);
+        return `<td title="${escape(data)}">${escape(key === 'duration' ? time(data) : typeof data === 'number' ? number(data) : data || '—')}</td>`;
+      }).join('')}</tr>`).join('')}${spacer(tracks.length - stop)}</tbody>
   </table>${tracks.length ? '' : '<p class="library-empty">No tracks match these filters.</p>'}`;
 }
 
-function splitter(pane, name) {
-  return `<div class="pane-splitter" data-pane="${pane}" role="separator" aria-label="Resize ${name}" aria-orientation="vertical" tabindex="0"></div>`;
+async function loadClassifications() {
+  try {
+    state.classification = await api('/classifications');
+    if (state.route === 'workspace') renderWorkspace();
+  } catch (error) {
+    setNotice(error.message, true);
+  }
 }
 
-function installSplitters() {
-  const grid = $('.workspace-grid');
-  const widths = { ...state.layout };
-  for (const divider of grid.querySelectorAll('.pane-splitter')) {
-    const pane = divider.dataset.pane;
-    const other = pane === 'library' ? 'suggestions' : 'library';
-    const apply = value => {
-      const limit = Math.min(42, 72 - widths[other]);
-      widths[pane] = Math.min(limit, Math.max(18, value));
-      grid.style.setProperty(`--${pane}-width`, `${widths[pane]}%`);
-      divider.setAttribute('aria-valuemin', 18);
-      divider.setAttribute('aria-valuemax', limit);
-      divider.setAttribute('aria-valuenow', Math.round(widths[pane]));
-    };
-    const persist = () => saveLayout({ [pane]: widths[pane] });
-    apply(widths[pane]);
-    divider.addEventListener('pointerdown', event => {
-      divider.setPointerCapture(event.pointerId);
-      divider.focus();
-    });
-    divider.addEventListener('pointermove', event => {
-      if (!divider.hasPointerCapture(event.pointerId)) return;
-      const bounds = grid.getBoundingClientRect();
-      const amount = pane === 'library' ? event.clientX - bounds.left : bounds.right - event.clientX;
-      apply(amount / bounds.width * 100);
-    });
-    divider.addEventListener('lostpointercapture', persist);
-    divider.addEventListener('keydown', event => {
-      const delta = { ArrowLeft: -2, ArrowRight: 2 }[event.key];
-      if (!delta && !['Home', 'End'].includes(event.key)) return;
-      event.preventDefault();
-      apply(event.key === 'Home' ? 18 : event.key === 'End' ? 42 : widths[pane] + delta * (pane === 'library' ? 1 : -1));
-      persist();
-    });
+async function classify(id, primary) {
+  const before = state.classification.tracks[id];
+  try {
+    const result = await api('/classifications/tracks', { method: 'PUT', body: { changes: [{
+      track_id: id, primary: primary || null, secondary: (before?.secondary ?? []).filter(value => value !== primary),
+      revision: before?.revision ?? 0,
+    }] } });
+    Object.assign(state.classification.tracks, result.tracks);
+    await loadClassifications();
+    void activeSet.refresh(preparation.sets);
+  } catch (error) {
+    renderTrackList();
+    setNotice(error.message, true);
   }
 }
 
@@ -437,6 +469,7 @@ function renderTrack(track) {
   </dl>
   <details id="analysis-details" class="analysis-details" ${state.layout.details_open ? 'open' : ''}><summary>Analysis details</summary>
   ${waveDisplay(track)}
+  ${renderMusicalEvidence(track)}
   <div class="performance">
     <h3>Performance settings</h3>
     <dl class="performance-values">
@@ -448,6 +481,39 @@ function renderTrack(track) {
   ${warnings.length ? `<div class="analysis-note">
     <ul>${warnings.map(warning => `<li>${escape(warning)}</li>`).join('')}</ul>
   </div>` : ''}</details>`;
+}
+
+function renderMusicalEvidence(track) {
+  const evidence = track.musical_evidence ?? track.analysis?.musical_evidence;
+  if (!evidence) return '';
+  const grid = evidence.beatgrid;
+  return `<section class="musical-evidence">
+    <h3>Musical evidence</h3>
+    <p>${grid?.bpm != null ? `${number(grid.bpm)} BPM · estimated beat phase ${number(grid.phase_seconds, 3)} s` : 'Beat grid unknown'}</p>
+    ${evidence.opportunities?.length ? `<ul>${evidence.opportunities.slice(0, 16).map(point =>
+      `<li>${sectionTime(point.time)} · ${escape(point.label)} · ${escape(point.provenance)}</li>`).join('')}</ul>` : ''}
+    ${evidence.local_windows?.length ? `<details><summary>Local tempo and key</summary><ul>${evidence.local_windows.map(window =>
+      `<li>${time(window.start)}–${time(window.end)} · ${number(window.bpm?.value)} BPM · ${escape(window.key?.value ?? 'Unknown key')}</li>`).join('')}</ul></details>` : ''}
+    ${track.is_demo ? '' : `<button class="button" type="button" data-action="refresh-evidence" data-id="${escape(track.id)}">${evidence.local_windows?.length ? 'Refresh musical evidence' : 'Analyze musical evidence'}</button>`}
+  </section>`;
+}
+
+async function refreshEvidence(id) {
+  const track = trackById(id);
+  if (!track || state.busy) return;
+  state.busy = 'evidence';
+  setNotice('Analyzing the selected recording…');
+  try {
+    const force = Boolean((track.musical_evidence ?? track.analysis?.musical_evidence)?.local_windows?.length);
+    const result = await api(`/tracks/${encodeURIComponent(id)}/musical-evidence/refresh?force=${force}`, { method: 'POST' });
+    track.musical_evidence = result.musical_evidence;
+    renderWorkspace();
+    setNotice('Musical evidence updated.');
+  } catch (error) {
+    setNotice(error.message, true);
+  } finally {
+    state.busy = null;
+  }
 }
 
 function renderBreakdown(transition) {
@@ -569,6 +635,7 @@ async function loadWorkspace(preferredSelection = state.selection) {
   if (!state.dataError) {
     await Promise.all([
       preparation.refresh(),
+      loadClassifications(),
       loadMediaInventory(),
       state.route === 'graph' ? loadGraph() : Promise.resolve(),
     ]);
@@ -596,6 +663,7 @@ const folderAnalysis = createFolderAnalysis({
 function selectTrack(id, moveToInspector = false) {
   if (!trackById(id)) return;
   state.selection = id;
+  state.trackDetails = true;
   render();
   if (moveToInspector && matchMedia('(max-width: 720px)').matches) {
     $('#track-inspector')?.scrollIntoView({ block: 'start' });
@@ -944,6 +1012,13 @@ function dispatch(action, id) {
     case 'import': openImport(); break;
     case 'demo': void importFiles([], true); break;
     case 'select': selectTrack(id, true); break;
+    case 'track-classification': collectionTools.open([id]); break;
+    case 'refresh-evidence': void refreshEvidence(id); break;
+    case 'collection-tools': collectionTools.open(state.collectionSelection.size ? [...state.collectionSelection] : state.filteredTrackIds); break;
+    case 'close-track-details': state.trackDetails = false; render(); break;
+    case 'add-to-set': void activeSet.addTrack(trackById(id)); break;
+    case 'occurrence-edge': activeSet.inspect('edge', id); break;
+    case 'occurrence-node': activeSet.inspect('node', id); break;
     case 'edit': openEdit(); break;
     case 'edit-sections': openSections(id); break;
     case 'restore-sections': void saveSections(true); break;
@@ -1003,14 +1078,38 @@ $('#connect-form').addEventListener('change', event => {
 document.addEventListener('input', event => {
   if (event.target.id === 'track-search') {
     state.query = event.target.value;
+    $('#track-list').scrollTop = 0;
     renderTrackList();
   }
 });
 $('#workspace').addEventListener('change', event => {
-  if (event.target.id !== 'track-filter') return;
-  state.trackFilter = event.target.value;
-  renderTrackList();
+  const control = event.target;
+  if (control.id === 'class-filter') {
+    state.classFilter = control.value;
+    $('#track-list').scrollTop = 0;
+    renderTrackList();
+  } else if (control.id === 'playlist-filter') {
+    state.playlistFilter = control.value;
+    $('#track-list').scrollTop = 0;
+    renderTrackList();
+  } else if (control.dataset.column) {
+    if (control.checked) extraColumns.add(control.dataset.column);
+    else extraColumns.delete(control.dataset.column);
+    try { localStorage.setItem('djai.extra-columns', JSON.stringify([...extraColumns])); } catch { /* Optional. */ }
+    renderTrackList();
+  } else if (control.dataset.classify) {
+    void classify(control.dataset.classify, control.value);
+  }
 });
+$('#workspace').addEventListener('dragstart', event => {
+  const row = event.target.closest('[data-drag-track]');
+  if (row) activeSet.dragTrack(event, row.dataset.dragTrack);
+});
+let collectionFrame = 0;
+$('#workspace').addEventListener('scroll', event => {
+  if (event.target.id !== 'track-list' || state.tracks.length <= 150 || collectionFrame) return;
+  collectionFrame = requestAnimationFrame(() => { collectionFrame = 0; renderTrackList(); });
+}, true);
 $('#workspace').addEventListener('toggle', event => {
   if (event.target.id !== 'analysis-details') return;
   saveLayout({ details_open: event.target.open });
@@ -1018,6 +1117,15 @@ $('#workspace').addEventListener('toggle', event => {
 
 document.addEventListener('click', event => {
   const control = event.target.closest('[data-action]');
+  if (control?.dataset.action === 'select' && (event.metaKey || event.ctrlKey || event.shiftKey)) {
+    const { id } = control.dataset;
+    if (state.collectionSelection.has(id)) state.collectionSelection.delete(id);
+    else state.collectionSelection.add(id);
+    control.closest('tr')?.classList.toggle('track-selected', state.collectionSelection.has(id));
+    $('[data-action="collection-tools"]').textContent = state.collectionSelection.size
+      ? `Collection tools (${state.collectionSelection.size})` : 'Collection tools';
+    return;
+  }
   if (control && !control.disabled) dispatch(control.dataset.action, control.dataset.id);
 });
 document.addEventListener('keydown', event => {
@@ -1073,20 +1181,44 @@ const history = createHistory({
 const playerHost = document.createElement('div');
 playerHost.className = 'player-host';
 const player = createPlayer({
-  api, host: playerHost, onStatus: setNotice,
+  api, host: playerHost, rehearsalHost: $('#persistent-decks'), persistentDecks: true, onStatus: setNotice,
   onBoundaryChange: (track, lane, sections) => persistSections(track, lane, sections),
   onCueChange: (track, seconds) => preparation.saveAuditionCue(track, seconds),
   onRelink: relinkAudio,
   onPlanChange: plan => preparation.updateAuditionPlan(plan),
 });
 const exportWizard = createExportWizard({ api, escape, icon });
+const collectionTools = createCollectionTools({ api, escape, data: () => state.classification,
+  reload: loadClassifications, reloadTracks: loadWorkspace, recordHistory: (...args) => history.record(...args) });
 const preparation = createPreparation({
   api, escape, icon, number, time: sectionTime, methodName, history, getTracks: () => state.tracks,
-  notify: setNotice, player, setsRoot: $('#sets'), onChange: renderTrackList,
+  getFilteredIds: () => state.filteredTrackIds,
+  notify: setNotice, player, setsRoot: $('#sets'), onChange: () => {
+    if (state.route === 'workspace' && !state.loading && !state.dataError) renderWorkspace();
+    void activeSet.refresh(preparation.sets);
+  },
   busy: () => Boolean(state.busy || history.pending),
   onInspect: id => { selectTrack(id); location.hash = 'workspace'; },
   onApprove: approveProposal,
   onExport: set => exportWizard.open(set),
+  onAutomation: variant => activeSet.openVariant(variant),
+  onAddBranch: id => activeSet.addTrack(trackById(id), true),
+});
+const automation = createAutomation({ api, escape, notify: setNotice });
+const draft = createDraftDialog({ api, escape });
+const routeTools = createRouteTools({ api, escape, methodName, time, openExport: exportWizard.open });
+const activeSet = createActiveSet({
+  api, escape, getTrack: id => {
+    const track = trackById(id);
+    return track ? { ...track, classification: className(classRecord(track)?.primary) } : null;
+  }, methodName,
+  openTrack: id => selectTrack(id, true),
+  openAutomation: options => automation.open(options),
+  openDraft: draft.open,
+  openRoute: routeTools.open,
+  exportSet: set => exportWizard.open(set),
+  setsChanged: () => preparation.refresh(),
+  setSelected: id => preparation.chooseSet(id),
 });
 readRoute();
 render();

@@ -19,15 +19,23 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from .audio import AUDIO_FORMATS, MAX_FILE_BYTES, AudioError, analyze_audio
+from .automation_draft import register_automation_drafts
+from .automation_service import AutomationRehearsal, register_automation
+from .classification import register_classification
+from .evidence_refresh import register_evidence_refresh
 from .library import Library, MAX_SCAN_FILES, SECTION_FIELDS
 from .recommend import score_pair, settings
 from .store import Store, fetch_all, fetch_one, identifier, insert_track, now
 from .theory import camelot, transpose_key
 from .media import MediaService, media_router
+from .metadata_csv import register_metadata_csv
+from .musical_evidence import effective_musical_evidence
 from .rehearsal import RehearsalService, rehearsal_router
 from .preparation import register_preparation
 from .intent import register_intent, snapshot_proposal
 from .rekordbox import register_rekordbox
+from .route_presets import register_route_presets
+from .routes import register_routes
 
 ROOT = Path(__file__).resolve().parent.parent
 Status = Literal["approved", "rejected"]
@@ -125,6 +133,7 @@ def _public_track(track: dict) -> dict:
     performance = settings(track)
     return {
         **track,
+        "musical_evidence": effective_musical_evidence(track),
         "key_camelot": camelot(track["key"]) if track["key"] else None,
         "performance_key": performance["key"],
         "performance_camelot": performance["camelot"],
@@ -254,6 +263,7 @@ def create_app(
     store = Store(Path(directory).expanduser().resolve())
     media = MediaService(store)
     rehearsal = RehearsalService(media)
+    automation = AutomationRehearsal(media)
 
     def import_local(path, filename, fingerprint, confirm, cancel):
         track = _import_path(store, path, filename, fingerprint, confirm, cancel)
@@ -276,14 +286,23 @@ def create_app(
         finally:
             library.shutdown()
             rehearsal.close()
+            automation.close()
+            route_renderer.close()
             media.close()
 
-    app = FastAPI(title="DJ AI", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="DJ AI", version="0.3.0-beta.1", lifespan=lifespan)
     app.state.media = media
     app.state.rehearsal = rehearsal
     app.include_router(media_router(media, allow_local_paths=allow_local_paths))
     app.include_router(rehearsal_router(rehearsal))
     register_preparation(app, store)
+    register_automation(app, automation)
+    register_automation_drafts(app, store)
+    register_classification(app, store)
+    register_metadata_csv(app, store)
+    register_evidence_refresh(app, media, library)
+    route_renderer = register_routes(app, media)
+    register_route_presets(app, store)
     register_intent(app, store, assistant_slot=library.assistant_slot)
     if allow_local_paths:
         register_rekordbox(app, store, media)

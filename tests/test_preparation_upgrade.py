@@ -152,3 +152,24 @@ def test_opening_legacy_library_preserves_edits_analysis_transitions_and_queue(t
         assert stored_rows(connection) == original_rows
         assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert not connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'named_sets'").fetchone()
+
+
+def test_preparation_database_has_recovery_snapshot_before_automation_schema(tmp_path):
+    from backend.store import Store
+
+    with Store(tmp_path).connection(write=True) as connection:
+        for table in ("automation_verifications", "automation_revisions", "occurrence_edges",
+                      "detached_occurrences", "track_classification"):
+            connection.execute(f"DROP TABLE {table}")
+        connection.execute("INSERT INTO library_settings VALUES ('manual-setting', 'keep')")
+    with Store(tmp_path).connection() as connection:
+        assert connection.execute("SELECT count(*) FROM automation_revisions").fetchone() == (0,)
+        assert connection.execute("SELECT value FROM library_settings WHERE key = 'manual-setting'").fetchone() == ("keep",)
+
+    backup = tmp_path / "djai.before-automation-v1.sqlite3"
+    with closing(sqlite3.connect(backup)) as connection:
+        assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert connection.execute("SELECT value FROM library_settings WHERE key = 'manual-setting'").fetchone() == ("keep",)
+        assert connection.execute(
+            "SELECT count(*) FROM sqlite_schema WHERE name='automation_revisions'"
+        ).fetchone() == (0,)

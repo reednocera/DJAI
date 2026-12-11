@@ -10,6 +10,7 @@ from time import monotonic
 
 import numpy as np
 
+from .musical_evidence import EVIDENCE_VERSION, effective_musical_evidence, unknown_beatgrid
 from .theory import PITCHES
 
 SAMPLE_RATE = 11_025
@@ -18,6 +19,14 @@ MAX_FILE_BYTES = 100 * 1024 * 1024
 AUDIO_FORMATS = {".mp3": "mp3", ".wav": "wav", ".aiff": "aiff", ".aif": "aiff", ".flac": "flac"}
 MAJOR_PROFILE = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
 MINOR_PROFILE = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
+TEMPO_FRAME_SIZE = 1024
+TEMPO_HOP = 128
+MIN_TEMPO_FRAMES = 1 + (4 * SAMPLE_RATE - TEMPO_FRAME_SIZE) // TEMPO_HOP
+KEY_FRAME_SIZE = 4096
+KEY_HOP = 2048
+SPECTRA_BATCH = 512
+LOCAL_WINDOW_SECONDS = 12
+MAX_LOCAL_WINDOWS = 32
 
 
 class AudioError(ValueError):
@@ -100,9 +109,9 @@ def decode(path: Path, extension: str, cancel: Event | None = None) -> tuple[np.
 def _spectra(samples: np.ndarray, size: int, hop: int, cancel: Event | None = None) -> Iterator[np.ndarray]:
     frames = np.lib.stride_tricks.sliding_window_view(samples, size)[::hop]
     window = np.hanning(size)
-    for start in range(0, len(frames), 512):
+    for start in range(0, len(frames), SPECTRA_BATCH):
         _check_cancel(cancel)
-        yield np.abs(np.fft.rfft(frames[start:start + 512] * window, axis=1))
+        yield np.abs(np.fft.rfft(frames[start:start + SPECTRA_BATCH] * window, axis=1))
 
 
 def _autocorrelation(values: np.ndarray) -> np.ndarray:
@@ -115,25 +124,30 @@ def _autocorrelation(values: np.ndarray) -> np.ndarray:
     return np.fft.irfft(spectrum * spectrum.conj(), n=fft_size)[:len(values)]
 
 
-def _tempo(samples: np.ndarray, cancel: Event | None = None) -> tuple[float | None, float, float]:
-    frame_size, hop = 1024, 128
-    frame_rate = SAMPLE_RATE / hop
+def _onset_envelope(samples: np.ndarray, cancel: Event | None = None) -> np.ndarray:
     if len(samples) < 4 * SAMPLE_RATE:
-        return None, 0, 0
+        return np.empty(0)
     envelopes = []
-    previous = np.zeros((1, frame_size // 2 + 1))
-    for spectra in _spectra(samples, frame_size, hop, cancel):
+    previous = np.zeros((1, TEMPO_FRAME_SIZE // 2 + 1))
+    for spectra in _spectra(samples, TEMPO_FRAME_SIZE, TEMPO_HOP, cancel):
         magnitude = np.log1p(30 * spectra)
         changes = np.maximum(0, np.diff(magnitude, axis=0, prepend=previous))
         envelopes.append(changes.mean(axis=1))
         previous = magnitude[-1:]
-    onset = np.concatenate(envelopes)
+    return np.concatenate(envelopes)
+
+
+def _tempo_evidence(envelope: np.ndarray) -> tuple[float | None, float, float, float]:
+    if len(envelope) < MIN_TEMPO_FRAMES:
+        return None, 0.0, 0.0, 0.0
+    frame_rate = SAMPLE_RATE / TEMPO_HOP
+    onset = envelope.copy()
     onset[0] = 0
     onset = np.maximum(0, onset - np.percentile(onset, 45))
     centered = onset - onset.mean()
     ac = _autocorrelation(centered)
     if ac[0] <= 1e-5:
-        return None, 0, 0
+        return None, 0.0, 0.0, 0.0
     ac /= ac[0]
     minimum = int(60 * frame_rate / 200)
     maximum = round(60 * frame_rate / 70)
@@ -146,22 +160,25 @@ def _tempo(samples: np.ndarray, cancel: Event | None = None) -> tuple[float | No
     lag = int(lags[lag_index])
     confidence = float(np.clip(support[lag_index], 0, 1))
     if not local_peaks.any() or confidence < 0.09:
-        return None, confidence, 0
+        return None, confidence, 0.0, 0.0
     curvature = ac[lag - 1] - 2 * ac[lag] + ac[lag + 1]
     offset = float(0.5 * (ac[lag - 1] - ac[lag + 1]) / curvature) if curvature < 0 else 0
     period = lag + offset
     phases = (np.arange(len(onset)) % period) * 2 * np.pi / period
-    phase = np.angle(np.sum(onset * np.exp(1j * phases))) % (2 * np.pi)
-    beat_offset = (phase * period / (2 * np.pi) + frame_size / (2 * hop)) / frame_rate
-    return round(float(60 * frame_rate / period), 2), confidence, round(float(beat_offset % (period / frame_rate)), 3)
+    vector = np.sum(onset * np.exp(1j * phases))
+    phase = np.angle(vector) % (2 * np.pi)
+    beat_offset = (phase * period / (2 * np.pi) + TEMPO_FRAME_SIZE / (2 * TEMPO_HOP)) / frame_rate
+    phase_confidence = min(1.0, float(abs(vector) / onset.sum()))
+    return (round(float(60 * frame_rate / period), 2), confidence,
+            round(float(beat_offset % (period / frame_rate)), 3), phase_confidence)
 
 
-def _estimate_key(samples: np.ndarray, cancel: Event | None = None) -> tuple[str | None, float]:
-    size, hop = 4096, 2048
+def _key_chroma(samples: np.ndarray, window_ends: np.ndarray, cancel: Event | None = None) -> np.ndarray:
+    size, hop = KEY_FRAME_SIZE, KEY_HOP
     min_bin = math.ceil(55 * size / SAMPLE_RATE)
     max_bin = math.floor(1_600 * size / SAMPLE_RATE)
-    chroma = np.zeros(12)
-    for spectra in _spectra(samples, size, hop, cancel):
+    chroma = np.zeros((len(window_ends), 12))
+    for batch, spectra in enumerate(_spectra(samples, size, hop, cancel)):
         central = spectra[:, min_bin:max_bin]
         left = spectra[:, min_bin - 1:max_bin - 1]
         right = spectra[:, min_bin + 1:max_bin + 1]
@@ -182,8 +199,15 @@ def _estimate_key(samples: np.ndarray, cancel: Event | None = None) -> tuple[str
         nearest = np.rint(midi).astype(int)
         weights = central[rows, columns] ** 0.8 / np.sqrt(frequency)
         weights *= np.maximum(0.1, 1 - 1.4 * np.abs(midi - nearest))
-        chroma += np.bincount(nearest % 12, weights=weights, minlength=12)
-    if chroma.sum() == 0 or np.count_nonzero(chroma > chroma.max() * 0.08) < 3:
+        frame_centers = (batch * SPECTRA_BATCH + rows) * hop + size // 2
+        windows = np.searchsorted(window_ends, frame_centers, side="right")
+        bins = windows * 12 + nearest % 12
+        chroma += np.bincount(bins, weights=weights, minlength=chroma.size).reshape(chroma.shape)
+    return chroma
+
+
+def _key_evidence(chroma: np.ndarray) -> tuple[str | None, float]:
+    if np.allclose(chroma, chroma[0]) or np.count_nonzero(chroma > chroma.max() * 0.08) < 3:
         return None, 0
     scores = []
     for mode, profile in (("major", MAJOR_PROFILE), ("minor", MINOR_PROFILE)):
@@ -194,6 +218,37 @@ def _estimate_key(samples: np.ndarray, cancel: Event | None = None) -> tuple[str
     top, key = scores[0]
     confidence = float(np.clip(0.65 * top + 2 * (top - scores[1][0]), 0, 1))
     return (key if top >= 0.28 else None), confidence
+
+
+def _estimate(value: float | str | None, confidence: float) -> dict:
+    return {"value": value, "confidence": round(confidence, 3),
+            "provenance": "estimated" if value is not None else "unknown"}
+
+
+def _local_estimates(window_edges: np.ndarray, envelope: np.ndarray, chroma: np.ndarray,
+                     cancel: Event | None) -> list[dict]:
+    frame_centers = np.arange(len(envelope)) * TEMPO_HOP + TEMPO_FRAME_SIZE // 2
+    window_frames = np.searchsorted(frame_centers, window_edges)
+    windows = []
+    for index, (start, end) in enumerate(zip(window_edges, window_edges[1:])):
+        _check_cancel(cancel)
+        bpm, confidence, _, _ = _tempo_evidence(envelope[window_frames[index]:window_frames[index + 1]])
+        windows.append({"start": round(start / SAMPLE_RATE, 2), "end": round(end / SAMPLE_RATE, 2),
+                        "bpm": _estimate(bpm, confidence), "key": _estimate(*_key_evidence(chroma[index]))})
+    return windows
+
+
+def _beatgrid_evidence(bpm: float | None, confidence: float, offset: float, phase_confidence: float,
+                       windows: list[dict]) -> dict:
+    if bpm is None or confidence < 0.32 or phase_confidence < 0.12:
+        return unknown_beatgrid("A stable source beat phase was not found.")
+    local_bpms = [item["bpm"]["value"] for item in windows
+                  if item["bpm"]["value"] is not None and item["bpm"]["confidence"] >= 0.32]
+    if len(local_bpms) > 1 and max(local_bpms) - min(local_bpms) > 0.04 * bpm:
+        return unknown_beatgrid("Local tempo estimates disagree with a single beat grid.")
+    return {"provenance": "estimated", "bpm": bpm, "phase_seconds": offset % (60 / bpm),
+            "confidence": round(min(confidence, phase_confidence), 3), "downbeat": None, "meter": None,
+            "reason": "Estimated beat phase. Downbeat, meter, and half-time or double-time still need confirmation."}
 
 
 def _section_analysis(samples: np.ndarray, duration: float, bpm: float | None) -> list[dict]:
@@ -228,8 +283,13 @@ def _section_analysis(samples: np.ndarray, duration: float, bpm: float | None) -
 def analyze_audio(path: Path, extension: str, cancel: Event | None = None) -> dict:
     samples, tags = decode(path, extension, cancel)
     duration = len(samples) / SAMPLE_RATE
-    bpm, tempo_confidence, beat_offset = _tempo(samples, cancel)
-    key, key_confidence = _estimate_key(samples, cancel)
+    window_count = min(MAX_LOCAL_WINDOWS, math.ceil(duration / LOCAL_WINDOW_SECONDS))
+    window_edges = np.linspace(0, len(samples), window_count + 1, dtype=int)
+    envelope = _onset_envelope(samples, cancel)
+    bpm, tempo_confidence, beat_offset, phase_confidence = _tempo_evidence(envelope)
+    chroma = _key_chroma(samples, window_edges[1:], cancel)
+    key, key_confidence = _key_evidence(chroma.sum(axis=0))
+    windows = _local_estimates(window_edges, envelope, chroma, cancel)
     rms = float(np.sqrt(np.mean(np.square(samples))))
     waveform = [float(np.max(np.abs(chunk))) for chunk in np.array_split(samples, 120)]
     waveform_peak = max(waveform) or 1
@@ -244,7 +304,7 @@ def analyze_audio(path: Path, extension: str, cancel: Event | None = None) -> di
         warnings.append("No reliable global key estimate. Set the key manually if known.")
     elif key_confidence < 0.65:
         warnings.append("Key confidence is low. Confirm the estimate by ear.")
-    return {
+    track = {
         "title": str(tags.get("title") or "").strip(),
         "artist": str(tags.get("artist") or "").strip(),
         "version": str(tags.get("version") or tags.get("mix") or "").strip(),
@@ -261,5 +321,13 @@ def analyze_audio(path: Path, extension: str, cancel: Event | None = None) -> di
             "warnings": warnings,
             "segments": _section_analysis(samples, duration, bpm),
             "waveform": [round(value / waveform_peak, 3) for value in waveform],
+            "musical_evidence": {
+                "version": EVIDENCE_VERSION,
+                "timebase": "source_seconds",
+                "local_windows": windows,
+                "beatgrid": _beatgrid_evidence(bpm, tempo_confidence, beat_offset, phase_confidence, windows),
+            },
         },
     }
+    track["analysis"]["musical_evidence"] = effective_musical_evidence(track)
+    return track

@@ -26,11 +26,11 @@ For another local checkout, create a virtual environment, install `requirements.
 
 ## Workflow
 
-1. Import local MP3, WAV, AIFF or FLAC files, or explicitly load the sample metadata library to explore the interface.
-2. Select a track and review its estimated musical properties; correct them when needed.
-3. Set performance BPM and semitone shift. Pitch-class transposition is deterministic; for example, D♭ major +1 becomes D major.
-4. Review outgoing recommendations, their score breakdown and transition recipe. Approve useful connections or reject suggestions.
-5. Explore branches in the transition graph. Revisit approvals flagged after performance settings change.
+1. Import local MP3, WAV, AIFF or FLAC files. Use classification filters or smart playlists to narrow the collection.
+2. Create or select an active set, then drag recordings from the collection into the tree. Drop onto empty graph space to append to the primary route. Drop onto a node to add a detached occurrence for a branch.
+3. Select a connection to create automation manually or draft it from cue evidence. Edit the cues, handoff and mix lanes. Rehearse and save the version you want to keep.
+4. Load decks explicitly for manual playback. Open track details to inspect or correct source evidence, save cues, or search for next, previous and bridge candidates.
+5. Open Route rehearsal to select a route, compare its progression, render a WAV or MP3 and build a Rekordbox test export.
 
 Audio-derived estimates and suggested phrase timings require listening and manual checking. The sample library contains illustrative metadata, not analyzed commercial recordings.
 
@@ -38,7 +38,7 @@ Audio-derived estimates and suggested phrase timings require listening and manua
 
 Audio analysis and transition selection use deterministic music rules, stored cues and optional local structure models. An optional local Ollama assistant translates requests into visible, validated control drafts; it does not supply audio measurements. BPM/key and structure estimates require listening and correction. The product accuracy targets in [the brief](docs/product-criteria.md) have not been benchmarked.
 
-Single-track playback and bounded rehearsal previews are implemented. Rehearsals hold one tempo per deck rather than rendering a continuous tempo ramp. Vocal/stem clash detection, learned personalization, verified beatgrid export, controller emulation and direct USB export remain outside this update. Rekordbox 7 XML export has preflight, test packages and a user-reported import gate; the actual importer remains unverified in the Linux workspace.
+The automation editor renders bounded local previews with cue-aligned tempo ramps, pitch, mixing, effects and loops. The two-deck manual player remains available. Vocal and stem analysis, learned personalization, verified beatgrid export, controller emulation and direct USB export remain outside the validated scope. Rekordbox 7 XML production use remains gated on verification of the actual Mac importer. See [upgrade results and Mac dry-run instructions](docs/RELEASE_REPORT.md).
 
 Mac data persists in Application Support; the web development default is `.data/`. Set `DJAI_DATA_DIR` for a custom location. New direct uploads retain managed audio, and folder imports reference originals. Older tracks can be relinked by exact file fingerprint. Imports are limited to 100 MB and 15 minutes per track. This remains a personal local application, not a publicly hosted multi-user service.
 

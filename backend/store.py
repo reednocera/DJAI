@@ -71,9 +71,19 @@ class Store:
                 self._backup_legacy(connection)
             if ("tracks",) in tables and (("named_sets",) not in tables or ("media_sources",) not in tables):
                 self._backup_legacy(connection, "djai.before-preparation-v1.sqlite3")
+            elif ("tracks",) in tables and ("library_jobs",) in tables and not {
+                ("occurrence_edges",), ("automation_revisions",), ("track_classification",),
+            } <= tables:
+                self._backup_legacy(connection, "djai.before-automation-v1.sqlite3")
+            from .automation_service import AUTOMATION_SCHEMA
+            from .classification import CLASSIFICATION_SCHEMA
             from .media import MEDIA_SCHEMA
             from .preparation import PREPARATION_SCHEMA
-            connection.executescript(f"BEGIN IMMEDIATE;\n{SCHEMA}\n{MEDIA_SCHEMA}\n{PREPARATION_SCHEMA}\nCOMMIT;")
+            from .route_presets import ROUTE_PRESETS_SCHEMA
+            connection.executescript(
+                f"BEGIN IMMEDIATE;\n{SCHEMA}\n{MEDIA_SCHEMA}\n{PREPARATION_SCHEMA}\n"
+                f"{AUTOMATION_SCHEMA}\n{CLASSIFICATION_SCHEMA}\n{ROUTE_PRESETS_SCHEMA}\nCOMMIT;"
+            )
             self._initialized = True
 
     def _backup_legacy(self, connection, name="djai.pre-library-queue.sqlite3"):

@@ -17,7 +17,7 @@ DJAI is a compact set-preparation workspace. Its visual language follows product
 
 ## Typography and layout
 
-Use a system sans for interface text and system monospace for time, tempo, and key measurements. Keep strong information hierarchy through size and weight. Keep the library, analysis, and recommendations side by side at wide sizes. Stack those views in task order on smaller displays.
+Use a system sans for interface text and system monospace for time, tempo, and key measurements. Stack the rehearsal decks across the top of the set workspace, with the set tree and collection below. Use amber for deck A, cyan for deck B, and fine dividers to group each track, waveform, and transport. At narrow widths, let each waveform span the deck, and wrap controls under it.
 
 Use waveforms and diagrams to show actual data. Give selected tracks and directed transitions distinctive states without relying on color alone. Keep the active pane and edit affordances in view during review.
 

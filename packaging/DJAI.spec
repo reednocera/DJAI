@@ -41,8 +41,8 @@ app = BUNDLE(
     icon=str(root / 'build' / 'DJAI.icns'),
     info_plist={
         'CFBundleDisplayName': 'DJAI',
-        'CFBundleShortVersionString': '0.2.0',
-        'CFBundleVersion': '2',
+        'CFBundleShortVersionString': '0.3.0',
+        'CFBundleVersion': '3',
         'NSHighResolutionCapable': True,
         'LSMinimumSystemVersion': '13.0',
         'NSAppTransportSecurity': {'NSAllowsLocalNetworking': True},

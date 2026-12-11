@@ -2,10 +2,10 @@ export function createExportWizard({ api, escape: esc, icon }) {
   const dialog = document.createElement('dialog');
   dialog.className = 'export-dialog';
   document.body.append(dialog);
-  const state = { set: null, result: null, compatibility: null, choices: {}, error: '', busy: false, version: '', checked: new Set() };
+  const state = { set: null, route: null, result: null, compatibility: null, choices: {}, error: '', busy: false, version: '', checked: new Set() };
   const button = (label, action, primary = false, disabled = false) =>
     `<button type="button" class="button ${primary ? 'primary' : ''}" data-export="${action}" ${disabled ? 'disabled' : ''}>${label}</button>`;
-  const payload = () => ({ set_id: state.set.id, cue_choices: state.choices });
+  const payload = () => ({ set_id: state.set.id, cue_choices: state.choices, ...state.route });
 
   function render() {
     const { result, compatibility, set, busy } = state;
@@ -118,9 +118,9 @@ export function createExportWizard({ api, escape: esc, icon }) {
   });
 
   return {
-    open(set) {
+    open(set, route = null) {
       if (!set || state.busy) return;
-      Object.assign(state, { set, result: null, compatibility: null, choices: {}, version: '', checked: new Set() });
+      Object.assign(state, { set, route, result: null, compatibility: null, choices: {}, version: '', checked: new Set() });
       render();
       if (!dialog.open) dialog.showModal();
       void work(async () => {

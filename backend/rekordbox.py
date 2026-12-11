@@ -16,7 +16,8 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .media import SourceError, fingerprint_file
-from .preparation import get_set, list_cues, list_variants, require_track
+from .automation_service import _saved
+from .preparation import _graph, get_set, list_cues, list_variants, require_track
 from .recommend import settings
 from .store import now
 
@@ -43,6 +44,8 @@ class PreflightRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     set_id: ExportID
+    entry_ids: Annotated[list[ExportID], Field(min_length=1, max_length=150)] | None = None
+    variant_ids: Annotated[list[ExportID | None], Field(max_length=149)] | None = None
     cue_choices: Annotated[dict[ExportID, ExportID], Field(max_length=5000)] = Field(default_factory=dict)
 
 
@@ -159,28 +162,74 @@ def render_xml(set_name, rows, selected, mode):
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
-def _snapshot(store, set_id):
+def _snapshot(store, request):
     with store.connection() as connection:
+        set_id = request.set_id
         record = get_set(connection, set_id)
+        graph = _graph(connection, record)
+        edges = {(edge["source_entry_id"], edge["target_entry_id"]): edge for edge in graph["edges"]}
+        if request.entry_ids is not None:
+            nodes = {node["id"]: node for node in graph["nodes"]}
+            ids = request.entry_ids
+            if len(set(ids)) != len(ids) or any(entry_id not in nodes for entry_id in ids):
+                raise HTTPException(422, "Select distinct occurrences from the current set.")
+            if any(pair not in edges for pair in zip(ids, ids[1:])):
+                raise HTTPException(422, "Connect each adjacent occurrence in the selected route before exporting.")
+            record = {**record, "entries": [{**nodes[key], "position": index} for index, key in enumerate(ids)]}
+        ids = [entry["id"] for entry in record["entries"]]
+        route_pairs = list(zip(ids, ids[1:]))
+        picked = request.variant_ids
+        if picked is not None and len(picked) != len(route_pairs):
+            raise HTTPException(422, "Choose one recipe or leave it unset for each route connection.")
+        if picked is not None:
+            for pair, key in zip(route_pairs, picked):
+                if key is not None and all(item["id"] != key for item in edges[pair]["variants"]):
+                    raise HTTPException(422, "A selected recipe belongs to a different connection.")
         catalog = {
             track_id: (require_track(connection, track_id), list_cues(connection, track_id))
             for track_id in dict.fromkeys(entry["track_id"] for entry in record["entries"])
         }
         variants = list_variants(connection, set_id=set_id)
-    entry_ids = {entry["id"] for entry in record["entries"]}
-    variants = [
-        variant for variant in variants
-        if variant["source_id"] in catalog and variant["target_id"] in catalog
-        and all(variant[field] is None or variant[field] in entry_ids
-                for field in ("source_entry_id", "target_entry_id"))
-    ]
-    return record, catalog, variants
+        chosen = dict(zip(route_pairs, picked or [None] * len(route_pairs)))
+        kept = []
+        for variant in variants:
+            if variant["source_id"] not in catalog or variant["target_id"] not in catalog:
+                continue
+            pair = (variant["source_entry_id"], variant["target_entry_id"])
+            if None not in pair and pair not in chosen:
+                continue
+            if None in pair and (request.entry_ids is not None or picked is not None):
+                continue
+            automation = _saved(connection, variant["id"])["recipe"] if variant.get("automation_revision") else None
+            kept.append({**variant, "automation": automation})
+        groups = defaultdict(list)
+        for variant in kept:
+            groups[(variant["source_entry_id"], variant["target_entry_id"])].append(variant)
+        issues = []
+        selected = []
+        for pair, options in groups.items():
+            if pair not in chosen:
+                selected.extend(options)
+                continue
+            if chosen[pair] is not None:
+                selected.extend(item for item in options if item["id"] == chosen[pair])
+                continue
+            executable = [variant for variant in options if variant["automation"] is not None]
+            if len(executable) > 1 or (not executable and len(options) > 1):
+                entries = {entry["id"]: entry for entry in record["entries"]}
+                titles = [catalog[entries[entry_id]["track_id"]][0]["title"] for entry_id in pair]
+                issues.append(_issue("choose_recipe", f"Choose one recipe for {' → '.join(titles)} in Route rehearsal."))
+            else:
+                selected.extend(executable or options)
+    return record, catalog, selected, route_pairs, issues
 
 
 def _tested_cues(variants):
     cues = defaultdict(list)
     for variant in variants:
-        if variant["status"] != "tested_by_ear":
+        if variant["status"] != "tested_by_ear" or any(
+            variant[field] is None for field in ("source_entry_id", "target_entry_id")
+        ):
             continue
         for side in ("source", "target"):
             entry_id = variant[f"{side}_entry_id"]
@@ -259,8 +308,8 @@ def _source(media, track_id):
 
 
 def preflight(store, media, request):
-    record, catalog, variants = _snapshot(store, request.set_id)
-    errors, warnings = [], []
+    record, catalog, variants, route_pairs, errors = _snapshot(store, request)
+    warnings = []
     if not record["entries"]:
         errors.append(_issue("empty_set", "Add at least one track to the set."))
     tested_cues = _tested_cues(variants)
@@ -326,6 +375,12 @@ def preflight(store, media, request):
         warnings.append(_issue("compatibility_unverified", "Use the test package to validate this XML in Rekordbox 7."))
     if variants:
         warnings.append(_issue("performance_notes", "Transition instructions and draft cue estimates are in the companion notes."))
+    prepared = {(variant["source_entry_id"], variant["target_entry_id"]) for variant in variants}
+    unprepared = sum(pair not in prepared for pair in route_pairs)
+    if unprepared:
+        warnings.append(_issue("unprepared_edges", f"{unprepared} route connections have no saved transition recipe."))
+    if any(variant["status"] != "tested_by_ear" for variant in variants):
+        warnings.append(_issue("unverified_edges", "Rehearse and verify draft transitions before relying on them live."))
     warnings.append(_issue("beatgrids", "Check each beatgrid in Rekordbox before performing."))
     report = {
         "ready": not errors,
@@ -413,8 +468,34 @@ def _variant_notes(variant, entries, tracks):
     method = f" · {_html(method)}" if method else ""
     notes = f"<p>{_html(variant['notes'])}</p>" if variant["notes"] else ""
     recipe_html = f"<ol>{recipe}</ol>" if recipe else ""
+    automation = _automation_notes(variant.get("automation"))
     return (f"<section><h3>{_html(variant['name'])}</h3><p>{' → '.join(labels)} · {_html(status)}{method}</p>"
-            f"<ul>{''.join(setup)}</ul>{recipe_html}{notes}</section>")
+            f"<ul>{''.join(setup)}</ul>{recipe_html}{automation}{notes}</section>")
+
+
+def _automation_notes(recipe):
+    if recipe is None:
+        return ""
+    duration = _seconds(recipe["duration"])
+    handoff = _seconds(recipe["handoff"])
+    start = _seconds(recipe["target_start"])
+    items = [f"<h4>DJAI automation</h4><p>Timeline {duration} s · incoming starts {start} s · handoff {handoff} s. "
+             "Recreate these actions manually in Rekordbox. The XML carries supported cue markers.</p>"]
+    for side, name in (("source", "Outgoing"), ("target", "Incoming")):
+        deck = recipe[side]
+        key_lock = "on" if deck["key_lock"] else "off"
+        items.append(f"<p>{name} deck · key lock {key_lock}</p><ul>")
+        if loop := deck["loop"]:
+            items.append(f"<li>Loop {_seconds(loop['start'])}–{_seconds(loop['end'])} s in the recording, "
+                         f"active {_seconds(loop['from_time'])}–{_seconds(loop['to_time'])} s on the timeline.</li>")
+        for lane in deck["lanes"]:
+            if lane["enabled"]:
+                label = _html(lane["parameter"].replace("_", " "))
+                points = ", ".join(f"{_seconds(point['time'])} s → {_seconds(point['value'])} ({_html(point['curve'])})"
+                                   for point in lane["points"])
+                items.append(f"<li>{label} · {points}</li>")
+        items.append("</ul>")
+    return "".join(items)
 
 
 def render_notes(record, rows, selected, variants, state, mode):
