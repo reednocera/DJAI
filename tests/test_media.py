@@ -32,6 +32,37 @@ def upload(client, name, audio):
     return track
 
 
+@pytest.mark.parametrize(("extension", "codec"), [("mp3", "libmp3lame"), ("flac", "flac")])
+def test_preview_artwork_extracts_embedded_cover_only_on_request(tmp_path, extension, codec):
+    audio = tmp_path / "Track.wav"
+    audio.write_bytes(make_wav(duration=4))
+    picture = tmp_path / "Cover.png"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=orange:s=640x480",
+        "-frames:v", "1", "-threads:v", "1", str(picture),
+    ], check=True)
+    tagged = audio.with_suffix(f".{extension}")
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-i", str(audio), "-i", str(picture),
+        "-map", "0:a", "-map", "1:v", "-c:a", codec, "-c:v", "copy",
+        "-disposition:v", "attached_pic", str(tagged),
+    ], check=True)
+    data = tmp_path / "store"
+    with TestClient(create_app(data)) as client:
+        track = upload(client, tagged.name, tagged.read_bytes())
+        plain = upload(client, audio.name, audio.read_bytes())
+        assert not list(data.glob("media-cache/*/*artwork*"))
+        url = f"/api/media/{track['id']}/artwork"
+        cover = client.get(url)
+        assert cover.status_code == 200
+        assert cover.headers["content-type"] == "image/png"
+        assert cover.content.startswith(b"\x89PNG\r\n\x1a\n")
+        assert int.from_bytes(cover.content[16:20], "big") == 320
+        assert int.from_bytes(cover.content[20:24], "big") == 240
+        assert client.get(url).content == cover.content
+        assert client.get(f"/api/media/{plain['id']}/artwork").status_code == 404
+
+
 def test_uploaded_audio_keeps_source_across_restart_and_supports_ranges(tmp_path):
     audio_data = make_wav(duration=4)
     with TestClient(create_app(tmp_path)) as client:

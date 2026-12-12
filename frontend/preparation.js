@@ -1,3 +1,5 @@
+import { coverArt } from './artwork.js';
+
 const goals = {
   maintain: 'Maintain energy', build: 'Build energy', release: 'Release energy',
   change_style: 'Change style', contrast: 'Create contrast',
@@ -6,7 +8,7 @@ const methods = { blend: 'Blend', loop_transition: 'Loop transition', echo_out: 
 const verification = { draft: 'Draft', auditioned: 'Auditioned', tested_by_ear: 'Tested by ear' };
 const defaultControls = { mode: 'discover', goal: 'maintain', max_tempo_pct: 8, max_key_shift: 2, allowed_methods: Object.keys(methods), avoid_used: false };
 
-export function createPreparation({ api, escape, icon, number, time, methodName, history, getTracks, notify, player, setsRoot, onChange, busy: appBusy, onInspect, onApprove, onExport }) {
+export function createPreparation({ api, escape, icon, number, time, methodName, history, getTracks, notify, player, setsRoot, onChange, busy: appBusy, onInspect, onEditTrack, onStagePair, onApprove, onExport }) {
   const host = document.createElement('div');
   host.className = 'preparation';
   const cueHost = document.createElement('div');
@@ -18,7 +20,7 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
     track: null, setId: '', sets: [], variants: [], cues: [], controls: { ...defaultControls },
     pool: 'all', candidates: new Set(), candidateQuery: '', poolOpen: false, chatOpen: false,
     sourceEntry: '', proposals: [], proposalErrors: [], openProposal: 0, message: '', draft: null,
-    assistant: null, plan: null, tab: 'sequence', busy: '', selectionVersion: 0, cueRequest: 0,
+    assistant: null, tab: 'sequence', busy: '', selectionVersion: 0, cueRequest: 0,
     setSearch: '', setTrack: '', cueTime: null, error: '', errorScope: '', hasProposed: false,
   };
   const cueIdentities = new Map();
@@ -45,6 +47,7 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
       ? state.sets.map(item => item.id === updated.id ? updated : item) : [...state.sets, updated];
     renderSets();
     renderIntent();
+    onChange();
   }
 
   function setPath(id = state.setId) {
@@ -98,7 +101,7 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
     return `<div class="dialog-head"><h2>${esc(title)}</h2><button type="button" class="button icon-button" data-prep="close" aria-label="Close">${icon('close')}</button></div>`;
   }
 
-  async function refresh() {
+  async function refresh({ notify = true } = {}) {
     try {
       const [sets, variants] = await Promise.all([api('/sets'), api('/transition-variants')]);
       state.sets = sets;
@@ -106,7 +109,7 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
       if (!activeSet()) state.setId = sets[0]?.id ?? '';
       renderIntent();
       renderSets();
-      onChange();
+      if (notify) onChange();
     } catch (error) {
       state.error = error.message;
       state.errorScope = 'sets';
@@ -245,6 +248,7 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
       const open = state.openProposal === index;
       return `<article class="suggestion ${open ? 'expanded' : ''}">
         <button class="suggestion-toggle" type="button" data-prep="proposal-toggle" data-value="${index}" aria-expanded="${open}">
+          ${coverArt(target)}
           <span class="suggestion-name"><strong>${esc(target?.title ?? 'Unavailable track')}</strong><span>${esc(methodName(item.method))}${target ? ` · ${number(target.performance_bpm ?? target.bpm)} BPM` : ''}</span></span>
           <span class="toggle-icon">${icon(open ? 'down' : 'chevron')}</span>
         </button>
@@ -257,9 +261,7 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
           ${listDetail('Cue evidence', item.evidence)}
           ${listDetail('Recipe', item.recipe, true)}
           <div class="compact-actions">
-            ${button('stage', 'Stage audition', index, '', disabled())}
-            ${button('load-staged-A', 'Load A', index, 'ghost', disabled())}
-            ${button('load-staged-B', 'Load B', index, 'ghost', disabled())}
+            ${button('stage', 'Stage both decks', index, 'primary', disabled())}
             ${button('edit-proposal', 'Edit', index, 'ghost', disabled())}
             ${button('save-proposal', 'Save alternative', index, 'ghost', disabled())}
             ${button('approve-proposal', 'Approve', index, 'primary', disabled())}
@@ -350,17 +352,24 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
       ${set.locked ? '' : `<form id="set-add-track" class="set-add form-grid"><label>Search library<input type="search" name="search" id="set-track-search" value="${esc(state.setSearch)}"></label><label>Track<select name="track_id" id="set-track" required>${trackOptions()}</select></label><button class="button" type="submit" ${disabled() ? 'disabled' : ''}>Add track</button></form>`}
       ${set.entries.length ? `<ol class="set-sequence">${set.entries.map((entry, index) => {
         const item = track(entry.track_id);
+        const following = set.entries[index + 1];
+        const next = following && track(following.track_id);
         const duplicateCount = set.entries.filter(other => other.track_id === entry.track_id).length;
         const duplicates = duplicateCount > 1 ? ` · Occurrence ${set.entries.slice(0, index + 1).filter(other => other.track_id === entry.track_id).length} of ${duplicateCount}` : '';
         return `<li><span class="mono set-position">${index + 1}</span>
-          <div class="set-track-title">${button('inspect-entry', esc(item?.title ?? 'Unavailable track'), item?.id ?? '', 'ghost', !item)}<span>${esc(item?.artist ?? '')}${duplicates}${item?.is_demo ? ' · Demo' : ''}</span></div>
-          <span class="mono set-metrics">${item ? `${number(item.performance_bpm ?? item.bpm)} BPM · ${esc(item.performance_camelot ?? item.key_camelot ?? '—')} · E ${number(item.energy)}` : '—'}</span>
+          <div class="set-track-title">${button('inspect-entry', esc(item?.title ?? 'Unavailable track'), item?.id ?? '', 'ghost', !item)}<span>${esc(item?.artist ?? '')}${duplicates}${item?.is_demo ? ' · Demo' : ''}</span>
+            ${next && item ? `<button type="button" class="button set-next" data-prep="set-stage" data-value="${esc(entry.id)}" ${disabled() ? 'disabled' : ''}>Stage → ${esc(next.title)}</button>` : ''}</div>
+          <span class="mono set-metrics">${item ? `${number(item.performance_bpm ?? item.bpm)} BPM · ${esc(item.performance_camelot ?? item.key_camelot ?? '—')} · E ${number(item.energy)}` : '—'}
+            ${item ? button('set-popularity', `Popularity ${number(item.popularity, 0)}`, item.id, 'ghost set-popularity', disabled()) : ''}</span>
           ${set.locked ? '' : `<div class="compact-actions">${button('set-up', '↑<span class="sr-only"> Move up</span>', entry.id, '', !index || disabled())}
             ${button('set-down', '↓<span class="sr-only"> Move down</span>', entry.id, '', index === set.entries.length - 1 || disabled())}
             ${button('set-remove', 'Remove', entry.id, 'ghost', disabled())}</div>`}
         </li>`;
       }).join('')}</ol>
-      ${renderEnergy(set)}` : '<p class="pane-message">Add a track from the library to start the sequence.</p>'}
+      <div class="set-curves">
+        ${renderCurve(set, 'energy', 'Energy curve', 10)}
+        ${renderCurve(set, 'popularity', 'Popularity curve', 100)}
+      </div>` : '<p class="pane-message">Add a track from the library to start the sequence.</p>'}
     </div>`;
   }
 
@@ -370,19 +379,24 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
     return selectOptions([['', items.length ? 'Choose a track' : 'No tracks match'], ...items.map(item => [item.id, `${item.title} · ${item.artist || 'Unknown artist'}`])], state.setTrack);
   }
 
-  function renderEnergy(set) {
+  function renderCurve(set, field, title, maximum) {
     const points = set.entries.map((entry, index) => {
-      const energy = track(entry.track_id)?.energy;
-      if (energy == null || !Number.isFinite(Number(energy))) return null;
-      return { x: set.entries.length === 1 ? 300 : 30 + index * 540 / (set.entries.length - 1), y: 104 - Number(energy) * 9, energy, index };
+      const item = track(entry.track_id);
+      const value = item?.[field];
+      if (!Number.isFinite(value)) return null;
+      return {
+        x: set.entries.length === 1 ? 300 : 32 + index * 538 / (set.entries.length - 1),
+        y: 104 - value * 90 / maximum, value, label: `${index + 1}. ${item.title}`,
+      };
     });
-    if (points.every(point => !point)) return '';
-    return `<figure class="set-energy"><figcaption>Energy curve</figcaption>
-      <svg viewBox="0 0 600 121" role="img" aria-label="Energy in set order, out of ten: ${esc(points.map(point => point?.energy ?? 'unknown').join(', '))}">
-        ${[14, 59, 104].map((y, index) => `<path d="M26 ${y}H581" class="energy-guide"/><text x="4" y="${y + 3}">${[10, 5, 0][index]}</text>`).join('')}
+    const summary = field === 'popularity' ? `<p class="muted">${points.filter(Boolean).length} of ${points.length} rated · Crowd familiarity, from Edit track</p>` : '';
+    const empty = points.every(point => !point);
+    return `<figure class="set-energy set-curve-${field}"><figcaption>${title}</figcaption>
+      ${empty ? '<p class="muted">No ratings yet.</p>' : `<svg viewBox="0 0 600 121" role="img" aria-label="${title}, out of ${maximum}. ${esc(points.map(point => point?.value ?? 'unrated').join(', '))}">
+        ${[14, 59, 104].map((y, index) => `<path d="M29 ${y}H581" class="energy-guide"/><text x="4" y="${y + 3}">${[maximum, maximum / 2, 0][index]}</text>`).join('')}
         ${points.map((point, index) => point && points[index - 1] ? `<path class="energy-curve" d="M${points[index - 1].x} ${points[index - 1].y}L${point.x} ${point.y}"/>` : '').join('')}
-        ${points.filter(Boolean).map(point => `<circle cx="${point.x}" cy="${point.y}" r="3.5"><title>Track ${point.index + 1} · ${point.energy}/10</title></circle>`).join('')}
-      </svg>
+        ${points.filter(Boolean).map(point => `<circle cx="${point.x}" cy="${point.y}" r="3.5"><title>${esc(point.label)} · ${point.value}/${maximum}</title></circle>`).join('')}
+      </svg>`}${summary}
     </figure>`;
   }
 
@@ -394,7 +408,7 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
       return `<li><div><strong>${esc(item.name || `${track(item.source_id)?.title ?? 'Unavailable'} → ${track(item.target_id)?.title ?? 'Unavailable'}`)}</strong>
         <p class="muted">${esc(methodName(proposal.method))} · ${esc(verification[item.status] ?? 'Draft')}${!item.set_id ? ' · Library alternative' : ''}</p>
         ${item.notes ? `<p>${esc(item.notes)}</p>` : ''}</div>
-        <div class="compact-actions">${button('variant-stage', 'Stage audition', item.id, '', disabled())}${button('variant-edit', 'Edit alternative', item.id, 'ghost', disabled())}</div>
+        <div class="compact-actions">${button('variant-stage', 'Stage both decks', item.id, '', disabled())}${button('variant-edit', 'Edit alternative', item.id, 'ghost', disabled())}</div>
       </li>`;
     }).join('')}</ul>`;
   }
@@ -488,44 +502,25 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
     closeDialog();
   }
 
-  function proposalPlan(proposal) {
-    const source = proposal.source_settings ?? {};
-    const target = proposal.target_settings ?? {};
-    return {
-      ...proposal,
-      overlap: proposal.overlap ?? (proposal.overlap_bars != null && proposal.overlap_bpm
-        ? Math.min(30, proposal.overlap_bars * 240 / proposal.overlap_bpm) : undefined),
-      source_bpm: proposal.source_bpm ?? source.bpm,
-      target_bpm: proposal.overlap_bpm ?? proposal.target_bpm ?? target.bpm,
-      source_key_shift: proposal.source_key_shift ?? source.key_shift,
-      target_key_shift: proposal.target_key_shift ?? target.key_shift,
-    };
-  }
-
-  function stage(proposal) {
-    if (!track(proposal.source_id) || !track(proposal.target_id)) {
+  async function stage(proposal) {
+    const sourceTrack = track(proposal.source_id);
+    const targetTrack = track(proposal.target_id);
+    if (!sourceTrack || !targetTrack) {
       notify('Both tracks need to be available in the library.', true);
       return;
     }
-    state.plan = proposalPlan(proposal);
-    state.stagedProposal = proposal;
-    if (!setsRoot.hidden) onInspect(proposal.source_id);
-    player.setPlan(state.plan);
-    document.querySelector('#player-slot')?.scrollIntoView({ block: 'nearest' });
-    notify('Audition staged. Load the tracks onto decks A and B to rehearse.');
-  }
-
-  async function loadProposalDeck(proposal, deck) {
-    const id = proposal[deck === 'A' ? 'source_id' : 'target_id'];
-    const item = track(id);
-    if (!item) return;
-    if (state.plan?.source_id !== proposal.source_id || state.plan?.target_id !== proposal.target_id ||
-        state.plan?.method !== proposal.method || state.stagedProposal !== proposal) {
-      state.plan = proposalPlan(proposal);
-      state.stagedProposal = proposal;
-      player.setPlan(state.plan);
-    }
-    await player.loadDeck(deck, item, { mode: 'planned' });
+    const source = proposal.source_settings ?? {};
+    const target = proposal.target_settings ?? {};
+    const plan = {
+      ...proposal,
+      overlap: proposal.overlap ?? (proposal.overlap_bars != null && proposal.overlap_bpm
+        ? proposal.overlap_bars * 240 / proposal.overlap_bpm : undefined),
+      source_bpm: proposal.source_bpm ?? source.bpm,
+      target_bpm: proposal.target_bpm ?? target.bpm,
+      source_key_shift: proposal.source_key_shift ?? source.key_shift,
+      target_key_shift: proposal.target_key_shift ?? target.key_shift,
+    };
+    await player.stageTransition(plan, sourceTrack, targetTrack);
   }
 
   async function saveProposal(proposal) {
@@ -584,9 +579,13 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
       next.tradeoffs = [];
       next.warnings = ['Cue or method edited. Rehearse the revised timing before approval.'];
       next.purpose = 'Edited transition';
-      delete next.overlap_bpm;
-      delete next.overlap_bars;
-      delete next.overlap;
+      const bpm = next.source_settings?.bpm;
+      const beatMatched = ['blend', 'loop_transition'].includes(next.method);
+      next.overlap_bpm = beatMatched ? bpm : null;
+      next.overlap_bars = beatMatched ? 4 : 0;
+      if (beatMatched) next.overlap = bpm ? 960 / bpm : 4;
+      else if (next.method === 'echo_out') next.overlap = bpm ? Math.min(3, 240 / bpm) : 2;
+      else next.overlap = 0;
     }
     state.proposals[index] = next;
     closeDialog();
@@ -744,16 +743,23 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
         case 'set-remove': void run('sets', () => removeEntry(value)); break;
         case 'set-export': void onExport(activeSet()); break;
         case 'inspect-entry': onInspect(value); break;
+        case 'set-popularity': onEditTrack(value); break;
+        case 'set-stage': {
+          const set = activeSet();
+          const index = set?.entries.findIndex(entry => entry.id === value) ?? -1;
+          if (index >= 0 && set.entries[index + 1]) {
+            void run('sets', () => onStagePair(set, set.entries[index], set.entries[index + 1]));
+          }
+          break;
+        }
         case 'variant-stage': {
           const variant = state.variants.find(item => item.id === value);
-          if (variant) stage(variant.proposal ?? variant);
+          if (variant) void stage(variant.proposal ?? variant);
           break;
         }
         case 'variant-edit': showVariantEditor(value); break;
         case 'proposal-toggle': state.openProposal = state.openProposal === Number(value) ? -1 : Number(value); renderIntent(); break;
-        case 'stage': if (proposal) stage(proposal); break;
-        case 'load-staged-A':
-        case 'load-staged-B': if (proposal) void loadProposalDeck(proposal, action.at(-1)); break;
+        case 'stage': if (proposal) void stage(proposal); break;
         case 'edit-proposal': showProposalEditor(Number(value)); break;
         case 'save-proposal': if (proposal) void run('intent', () => saveProposal(proposal)); break;
         case 'approve-proposal': if (proposal) void run('intent', () => onApprove(proposal)); break;
@@ -841,10 +847,11 @@ export function createPreparation({ api, escape, icon, number, time, methodName,
 
   return {
     host, cueHost, setTrack, refresh, showSets: renderSets, renderCues, showAssistantSettings,
+    setTrackIds: () => new Set(state.sets.flatMap(set => set.entries.map(entry => entry.track_id))),
     tested: id => state.variants.some(item => item.status === 'tested_by_ear' && [item.source_id, item.target_id].includes(id)),
     withCues: item => item && { ...item, cues: state.track?.id === item.id ? state.cues : item.cues },
     get busy() { return Boolean(state.busy); },
-    updateAuditionPlan: patch => { if (state.plan) state.plan = { ...state.plan, ...patch }; },
+    stage,
     async saveAuditionCue(item, seconds) {
       if (disabled()) throw new Error('Wait for the current edit to finish.');
       const current = item.id === state.track?.id ? state.cues : await api(cuePath(item.id));

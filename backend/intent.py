@@ -13,7 +13,7 @@ from pydantic import Field, StringConstraints, ValidationError, field_validator
 
 from .library import SECTION_FIELDS
 from .preparation import Reference, StrictRequest, get_set, require_track
-from .recommend import METHODS, score_pair, settings
+from .recommend import METHODS, overlap_seconds, score_pair, settings
 from .store import Store, fetch_all
 from .theory import harmonic_compatibility, transpose_key
 
@@ -216,7 +216,7 @@ def _cue(
     candidates = [
         {**section, "end": min(section["end"], duration)} for section in sections
         if 0 <= section["start"] < min(section["end"], duration)
-        and section["start"] + required_seconds <= duration
+        and section["start"] + max(.05, required_seconds) <= duration
         and _label(section) != "silence"
     ]
     if method == "loop_transition" and outgoing:
@@ -227,9 +227,10 @@ def _cue(
     if candidates:
         def preference(section: dict) -> tuple:
             fraction = section["start"] / duration
+            fits_section = section["end"] - section["start"] >= required_seconds
             if outgoing:
-                return fraction >= .40, _label(section) in preferences, min(fraction, .85)
-            return _label(section) in preferences, fraction <= .30, -fraction
+                return fraction >= .40, fits_section, _label(section) in preferences, min(fraction, .85)
+            return fits_section, _label(section) in preferences, fraction <= .30, -fraction
         section = max(candidates, key=preference)
         return {"time": section["start"], **section, "evidence": evidence, "model": model}
     point = min(duration * .70, duration - required_seconds) if outgoing else 0.0
@@ -357,6 +358,7 @@ def _option(
         "target_settings": target_settings, "source_cue": source_point, "target_cue": target_point,
         "evidence": [goal_note], "tradeoffs": tradeoffs, "warnings": warnings,
         "overlap_bars": bars, "overlap_bpm": source_settings["bpm"] if bars else None,
+        "overlap": overlap_seconds(method, bars, source_settings["bpm"]),
         "tempo_match_pct": tempo_gap if bars else None,
         "target_overlap_tempo_pct": native_adjustment if bars else None, "_fit": fit,
         "_target": proposed_target,
@@ -397,7 +399,7 @@ def _recipe(option: dict, source: dict, target: dict) -> list[str]:
     action = {
         "blend": "Start deck B on the checked downbeat with its bass reduced. Exchange bass on a downbeat "
                  "and fade deck A out within four bars.",
-        "loop_transition": "Start a verified four-bar loop on deck A. Bring deck B in on its next downbeat, "
+        "loop_transition": "Start a verified one-bar loop on deck A. Bring deck B in on its next downbeat, "
                            "exchange bass, and release the loop after deck A is silent.",
         "echo_out": "Engage a short, one-beat echo on A at the end of its phrase. Close A, start B on the "
                     "next downbeat, and clear the tail.",
@@ -700,6 +702,7 @@ def snapshot_proposal(proposal: dict, source: dict, target: dict) -> dict:
         "source_cue": source_cue, "target_cue": target_cue,
         "target_input_settings": target_input,
         "overlap_bars": 4 if overlap else 0,
+        "overlap": overlap_seconds(method, 4 if overlap else 0, source_settings["bpm"]),
         "overlap_bpm": source_settings["bpm"] if overlap else None,
         "tempo_match_pct": _tempo_pct(target_settings["bpm"], source_settings["bpm"]) if overlap else None,
         "target_overlap_tempo_pct": _tempo_pct(target["bpm"], source_settings["bpm"]) if overlap else None,

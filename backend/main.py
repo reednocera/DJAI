@@ -45,6 +45,7 @@ class TrackPatch(BaseModel):
     bpm: Tempo | None = None
     key: Text | None = None
     energy: Annotated[float, Field(ge=1, le=10, allow_inf_nan=False)] | None = None
+    popularity: Annotated[int, Field(ge=0, le=100, strict=True)] | None = None
     performance_bpm: Tempo | None = None
     key_shift: Annotated[int, Field(ge=-12, le=12)] | None = None
 

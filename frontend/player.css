@@ -246,6 +246,9 @@
 .player-deck-volume input { width: 51px; }
 .player-rehearsal-tools { justify-content: space-between; gap: .34rem .56rem; }
 .player-rehearsal input[type="number"] { width: 46px; }
+.player-cue-time { display: flex; align-items: center; gap: .35rem; margin-top: .45rem; color: var(--player-muted); font-size: .72rem; }
+.player-rehearsal .player-cue-time input { width: 6.5em; }
+.player-staged { margin-block: .05rem .45rem; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
 .player-rehearsal input[type="range"] {
   margin: .15rem 0;
   accent-color: var(--player-accent);

@@ -168,6 +168,7 @@ class MediaService:
         self.cache = store.directory / "media-cache" / CACHE_VERSION
         self.managed = store.directory / "audio-sources"
         self._lock = Lock()
+        self._artwork_lock = Lock()
         self._jobs = set()
         self._failures = {}
         self._stop = Event()
@@ -425,6 +426,32 @@ class MediaService:
                 return {"status": "pending", "error": None}
         return {"status": state, "error": error}
 
+    def artwork(self, source):
+        destination = self.cache / f"{source.fingerprint}-artwork.png"
+        with self._artwork_lock:
+            source.check()
+            if not destination.is_file():
+                options = source.input_options()
+                streams = json.loads(_run_audio_tool(
+                    ["ffprobe", "-v", "error", *options, "-select_streams", "v",
+                     "-show_entries", "stream_disposition=attached_pic", "-of", "json"],
+                    timeout=8, cancel=self._stop,
+                )).get("streams", [])
+                image = b""
+                if any(stream.get("disposition", {}).get("attached_pic") == 1 for stream in streams):
+                    image = _run_audio_tool(
+                        ["ffmpeg", "-nostdin", "-v", "error", *options,
+                         "-map", "0:v:disp:attached_pic:0", "-frames:v", "1",
+                         "-vf", "scale=320:320:force_original_aspect_ratio=decrease",
+                         "-threads", "1", "-c:v", "png", "-f", "image2pipe", "pipe:1"],
+                        timeout=8, cancel=self._stop,
+                    )
+                source.check()
+                with pending_file(destination) as pending:
+                    pending.write_bytes(image)
+                    pending.replace(destination)
+            return destination.read_bytes()
+
 
 class RelinkRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -490,5 +517,16 @@ def media_router(service: MediaService, allow_local_paths: bool = True):
     def waveform(track_id: str, level: Literal["overview", "detail"] = "overview"):
         source, _ = require_source(service, track_id)
         return service.waveform(source, level)
+
+    @router.get("/{track_id}/artwork")
+    def artwork(track_id: str):
+        try:
+            source, _ = service.source_and_track(track_id)
+            image = service.artwork(source)
+        except (AudioError, OSError, ValueError):
+            image = b""
+        if not image:
+            return Response(status_code=404, headers={"Cache-Control": "no-store"})
+        return Response(image, media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
 
     return router

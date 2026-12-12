@@ -6,6 +6,14 @@ METHODS = ("blend", "loop_transition", "echo_out", "hard_cut")
 WEIGHTS = {"harmony": 20, "tempo": 15, "phrasing": 20, "energy": 15, "vocals": 10, "genre": 10, "execution": 10}
 
 
+def overlap_seconds(method: str, bars: int, bpm: float | None) -> float:
+    if method == "hard_cut":
+        return 0
+    if method == "echo_out":
+        return min(3, 240 / bpm) if bpm else 2
+    return bars * 240 / bpm if bars and bpm else 4
+
+
 def settings(track: dict) -> dict:
     key = transpose_key(track["key"], track["key_shift"]) if track.get("key") else None
     return {
@@ -62,18 +70,27 @@ def _room_for_bars(source: dict, target: dict, bars: int) -> bool:
     return True
 
 
-def _recipe(source: dict, target: dict, method: str, source_settings: dict, target_settings: dict) -> list[str]:
-    overlap = next(
+def _handoff(source: dict, target: dict, method: str, source_bpm: float | None) -> dict:
+    bars = next(
         (count for count in (8, 4) if _room_for_bars(source, target, count)),
         0,
     )
-    overlap = min(overlap, 4) if method == "loop_transition" else overlap
-    if method == "echo_out":
-        overlap = 1
-    if method == "hard_cut":
-        overlap = 0
-    source_cue = _timestamp(_cue(source, outgoing=True, bars=overlap))
-    target_cue = _timestamp(_cue(target, outgoing=False, bars=overlap))
+    bars = {"loop_transition": min(bars, 4), "echo_out": 1, "hard_cut": 0}.get(method, bars)
+    def estimate(track: dict, outgoing: bool) -> dict:
+        time = min(_cue(track, outgoing, bars), max(0, track["duration"] - .05))
+        return {"time": time, "label": "Estimated phrase cue", "evidence": "timeline_estimate"}
+    return {
+        "source_cue": estimate(source, True), "target_cue": estimate(target, False),
+        "overlap_bars": bars,
+        "overlap_bpm": source_bpm if method in {"blend", "loop_transition"} else None,
+        "overlap": overlap_seconds(method, bars, source_bpm),
+    }
+
+
+def _recipe(source: dict, target: dict, method: str, source_settings: dict, target_settings: dict, handoff: dict) -> list[str]:
+    overlap = handoff["overlap_bars"]
+    source_cue = _timestamp(handoff["source_cue"]["time"])
+    target_cue = _timestamp(handoff["target_cue"]["time"])
 
     def deck_instruction(deck: str, track: dict, selected: dict) -> str:
         tempo = f"{selected['bpm']:g} BPM" if selected["bpm"] else "a verified deck tempo"
@@ -105,7 +122,7 @@ def _recipe(source: dict, target: dict, method: str, source_settings: dict, targ
         ]
     elif method == "loop_transition" and overlap:
         actions = [
-            f"Activate a {overlap}-bar loop on deck A. Start deck B on the next loop downbeat with bass EQ reduced.",
+            "Activate a one-bar loop on deck A. Start deck B on the next loop downbeat with bass EQ reduced.",
             "Level-match, then exchange the bass bands over the loop. Fade out deck A and release its loop once silent.",
         ]
     elif overlap:
@@ -219,12 +236,14 @@ def score_pair(source: dict, target: dict, method: str | None = None) -> dict:
             warnings.append("There is insufficient evidence for a full four-bar overlap.")
     if source["is_demo"] or target["is_demo"]:
         warnings.append("This pair includes sample metadata without source audio.")
+    handoff = _handoff(source, target, best["method"], source_bpm)
     return {
         "source_id": source["id"],
         "target_id": target["id"],
         "source_settings": source_settings,
         "target_settings": target_settings,
         **best,
-        "recipe": _recipe(source, target, best["method"], source_settings, target_settings),
+        **handoff,
+        "recipe": _recipe(source, target, best["method"], source_settings, target_settings, handoff),
         "warnings": warnings,
     }

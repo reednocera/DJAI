@@ -4,6 +4,7 @@ import { createPlayer } from './player.js';
 import { createHistory } from './history.js';
 import { createPreparation } from './preparation.js';
 import { createExportWizard } from './export-ui.js';
+import { coverArt } from './artwork.js';
 
 const icons = {
   mark: '<path d="M3 12h3l2.6-5 3.3 10 3.4-13 2.5 8H21"/>',
@@ -49,6 +50,7 @@ const state = {
   graphFocus: null,
   query: '',
   trackFilter: 'all',
+  showCollection: false,
   sort: { key: 'title', ascending: true },
   layout: { library: 29, suggestions: 26, details_open: false },
   loading: true,
@@ -159,13 +161,9 @@ function renderHeading() {
     approved: ['Approved transitions', 'Review the transition recipes saved for your set.'],
   };
   const [title, description] = headings[state.route];
-  const total = state.tracks.length;
   const connect = !['library', 'sets'].includes(state.route) && state.tracks.length > 1
     ? `<button class="button" type="button" data-action="connect" ${state.busy ? 'disabled' : ''}>${icon('branch')} Connect tracks</button>` : '';
-  $('#page-title').innerHTML = `<div><h1>${title}</h1>${description ? `<p>${description}</p>` : ''}</div><div class="heading-actions">${
-    state.route === 'workspace' && !state.loading && !state.dataError
-      ? `<span class="workspace-count"><strong>${total}</strong> ${total === 1 ? 'track' : 'tracks'}</span>` : ''
-  }${['workspace', 'sets', 'graph', 'approved'].includes(state.route) ? `<div class="history-actions">${['undo', 'redo'].map(direction => {
+  $('#page-title').innerHTML = `<div><h1>${title}</h1>${description ? `<p>${description}</p>` : ''}</div><div class="heading-actions">${['workspace', 'sets', 'graph', 'approved'].includes(state.route) ? `<div class="history-actions">${['undo', 'redo'].map(direction => {
     const label = history.next(direction);
     const title = label ? `${direction === 'undo' ? 'Undo' : 'Redo'} ${label}` : direction === 'undo' ? 'Undo' : 'Redo';
     return `<button type="button" class="button icon-button" data-action="${direction}" aria-label="${escape(title)}" title="${escape(title)}" ${!label || history.pending || state.busy ? 'disabled' : ''}>${icon(direction)}</button>`;
@@ -213,6 +211,12 @@ function render() {
   } else {
     renderGraphView();
   }
+  const waveSlot = $('#player-slot');
+  if (waveSlot?.contains(playerHost) && state.route === 'workspace' && state.selection) {
+    if (rehearsalHost.parentElement !== playerHost) playerHost.append(rehearsalHost);
+  } else if (rehearsalHost.previousElementSibling?.id !== state.route) {
+    $(`#${state.route}`).after(rehearsalHost);
+  }
   for (const [scrollSelector, left, top] of scrollPositions) {
     $(scrollSelector)?.scrollTo(left, top);
   }
@@ -233,8 +237,12 @@ function renderWorkspace() {
   if (!$('#workspace .workspace-grid')) {
     $('#workspace').innerHTML = `<div class="workspace-grid">
       <aside class="panel library-panel" aria-label="Track library"><div class="panel-heading"><h2>Track library</h2><span id="library-count" class="count"></span></div>
+        <div class="track-scope" role="group" aria-label="Track scope">
+          <button type="button" class="button" data-action="scope-tracks" data-id="used">In sets or graph</button>
+          <button type="button" class="button" data-action="scope-tracks" data-id="all">All tracks</button>
+        </div>
         <div class="library-toolbar"><label class="search-box">${icon('search')}<input id="track-search" type="search" placeholder="Search tracks" aria-label="Search tracks"></label>
-          <select id="track-filter" aria-label="Filter tracks"><option value="all">All tracks</option><option value="analyzed">Analyzed</option><option value="sections">Model sections</option><option value="tested">Tested by ear</option><option value="unavailable">Audio unavailable</option><option value="demo">Demo</option></select>
+          <select id="track-filter" aria-label="Filter tracks"><option value="all">Any status</option><option value="analyzed">Analyzed</option><option value="sections">Model sections</option><option value="tested">Tested by ear</option><option value="unavailable">Audio unavailable</option><option value="demo">Demo</option></select>
         </div><div id="track-list" class="track-list" tabindex="0" aria-label="Track table"></div><div id="library-footer" class="library-footer"></div>
       </aside>
       ${splitter('library', 'track library')}
@@ -252,10 +260,12 @@ function renderWorkspace() {
   $('#track-search').disabled = !state.tracks.length;
   $('#track-filter').value = state.trackFilter;
   $('#track-filter').disabled = !state.tracks.length;
-  $('#library-count').textContent = state.tracks.length;
   const importButton = `<button type="button" class="button primary" data-action="import" ${state.busy ? 'disabled' : ''}>${icon('plus')} Browse audio</button>`;
   const demoButton = `<button type="button" class="button ghost" data-action="demo" ${state.busy ? 'disabled' : ''}>${state.busy === 'demo' ? 'Loading demo…' : 'Load demo set'} ${icon('arrow')}</button>`;
-  $('#track-summary').innerHTML = track ? renderTrack(track) : `<div class="import-stage" data-drop-target>
+  $('#track-summary').innerHTML = track ? renderTrack(track) : state.tracks.length
+    ? emptyPanel('list', 'Select a track', 'Add tracks to a set, connect tracks, or browse the full collection.',
+      `<a class="button" href="#sets">Open sets</a><button type="button" class="button" data-action="scope-tracks" data-id="all">Browse all tracks</button>`)
+    : `<div class="import-stage" data-drop-target>
     <div class="import-art" aria-hidden="true"><div class="import-art-grid"></div><span>${icon('upload')}</span></div>
     <h2>Bring your tracks in</h2><p>Drop audio files here to analyze tempo, key, and structure.</p>
     <div class="empty-actions">${importButton}${demoButton}</div>
@@ -284,11 +294,35 @@ function analysisStatus(track) {
   return track.analysis?.waveform?.length ? 'Basic' : '—';
 }
 
+function plannedTrackIds(edges = state.transitions.filter(item => item.status === 'approved')) {
+  const ids = preparation.setTrackIds();
+  for (const edge of edges) {
+    ids.add(edge.source_id);
+    ids.add(edge.target_id);
+  }
+  return ids;
+}
+
+function workspaceTracks() {
+  if (state.showCollection) return state.tracks;
+  const ids = plannedTrackIds();
+  return state.tracks.filter(track => ids.has(track.id));
+}
+
 function renderTrackList() {
   const root = $('#track-list');
   if (!root) return;
+  for (const button of document.querySelectorAll('.track-scope button')) {
+    button.setAttribute('aria-pressed', (button.dataset.id === 'all') === state.showCollection);
+  }
+  const scoped = workspaceTracks();
+  $('#library-count').textContent = scoped.length;
   if (!state.tracks.length) {
     root.innerHTML = '<p class="library-empty">Your imported tracks will appear here.</p>';
+    return;
+  }
+  if (!scoped.length) {
+    root.innerHTML = '<p class="library-empty">Add a track to a set or connect two tracks to see them here.</p>';
     return;
   }
   const query = state.query.trim().toLocaleLowerCase();
@@ -300,7 +334,7 @@ function renderTrackList() {
     unavailable: track => !track.is_demo && ['missing', 'changed', 'unavailable'].includes(state.media.get(track.id)),
     demo: track => track.is_demo,
   };
-  const tracks = state.tracks.filter(track => tests[state.trackFilter](track) &&
+  const tracks = scoped.filter(track => tests[state.trackFilter](track) &&
     [track.title, track.artist, track.version, track.genre, track.key, track.key_camelot, track.performance_camelot]
       .some(value => String(value ?? '').toLocaleLowerCase().includes(query)));
   const value = trackColumns.find(([key]) => key === state.sort.key)[2];
@@ -422,7 +456,7 @@ function renderTrack(track) {
   const performanceCamelot = track.performance_camelot || track.key_camelot;
   const keyText = [track.key, track.key_camelot].filter(Boolean).join(' · ');
   const performanceKeyText = [performanceKey, performanceCamelot].filter(Boolean).join(' · ');
-  return `<div class="track-heading">
+  return `<div class="track-heading">${coverArt(track)}
     <div class="track-heading-text">
       <div class="section-heading track-label"><span class="muted">Track analysis</span>${track.is_demo ? '<span class="demo-tag">Demo metadata</span>' : ''}</div>
       <h2>${escape(track.title)}</h2>
@@ -434,6 +468,7 @@ function renderTrack(track) {
     <div><dt>Native BPM</dt><dd class="mono">${number(track.bpm)}</dd></div>
     <div><dt>Detected key</dt><dd class="mono">${escape(keyText || '—')}</dd></div>
     <div><dt>Energy</dt><dd class="mono">${number(track.energy)}${track.energy == null ? '' : '<span class="muted"> / 10</span>'}</dd></div>
+    <div><dt>Popularity</dt><dd class="mono">${track.popularity == null ? '—' : `${number(track.popularity, 0)}<span class="muted"> / 100</span>`}</dd></div>
   </dl>
   <details id="analysis-details" class="analysis-details" ${state.layout.details_open ? 'open' : ''}><summary>Analysis details</summary>
   ${waveDisplay(track)}
@@ -481,6 +516,7 @@ function renderApproved() {
         </button>
         ${open ? `<div class="approved-detail">${renderBreakdown(item)}
           <div class="suggestion-actions">
+            <button type="button" class="button primary" data-action="stage-connection" data-id="${escape(item.id)}">Stage both decks</button>
             <button type="button" class="button ghost" data-action="graph-edge" data-id="${escape(item.id)}">${icon('graph')} Show in graph</button>
             <button type="button" class="button ghost" data-action="edit-connection" data-id="${escape(item.id)}" ${state.busy ? 'disabled' : ''}>${icon('pencil')} Edit connection</button>
             <button type="button" class="button danger ghost" data-action="revoke" data-id="${escape(item.id)}" ${state.busy ? 'disabled' : ''}>Reject transition</button>
@@ -501,10 +537,13 @@ function renderGraphView() {
     view.innerHTML = '<div class="loading-surface" role="status">Loading graph…</div>';
     return;
   }
-  const { nodes, edges, warnings } = state.graph;
+  const { edges } = state.graph;
+  const ids = plannedTrackIds(edges);
+  const nodes = state.graph.nodes.filter(item => ids.has(item.id));
+  const warnings = state.graph.warnings.filter(item => ids.has(item.track_id));
   if (!nodes.length) {
-    view.innerHTML = `<div class="panel single-empty">${emptyPanel('graph', 'No tracks to map', 'Import tracks and approve transitions to see your set take shape.',
-      `<a class="button primary" href="#workspace">Back to workspace ${icon('arrow')}</a>`)}</div>`;
+    view.innerHTML = `<div class="panel single-empty">${emptyPanel('graph', 'Your graph is empty', 'Add songs to a set or connect two tracks to see them here.',
+      `<a class="button primary" href="#sets">Open sets ${icon('arrow')}</a>`)}</div>`;
     return;
   }
   const focus = state.graphFocus;
@@ -529,8 +568,11 @@ function renderGraphView() {
         <h3>${escape(trackById(edge.source_id)?.title)} <span class="separator">→</span> ${escape(trackById(edge.target_id)?.title)}</h3>
         <p class="muted">${escape(methodName(edge.method))} <span class="separator">·</span> ${number(edge.score, 0)} / 100</p>
         ${reviewBadge(edge)}
+        <div class="compact-actions">
+          <button type="button" class="button primary" data-action="stage-connection" data-id="${escape(edge.id)}">Stage both decks</button>
+          <button type="button" class="button ghost" data-action="edit-connection" data-id="${escape(edge.id)}" ${state.busy ? 'disabled' : ''}>${icon('pencil')} Edit connection</button>
+        </div>
         ${renderBreakdown(edge)}
-        <button type="button" class="button ghost" data-action="edit-connection" data-id="${escape(edge.id)}" ${state.busy ? 'disabled' : ''}>${icon('pencil')} Edit connection</button>
       </div>` : emptyPanel('branch', 'Select a track or arrow', 'Open a track’s settings or review the recipe connecting two tracks.')}
     </aside>
   </div>`;
@@ -557,7 +599,8 @@ async function loadWorkspace(preferredSelection = state.selection) {
     const [tracks, transitions] = await Promise.all([api('/tracks'), api('/transitions')]);
     state.tracks = tracks;
     state.transitions = transitions;
-    state.selection = trackById(preferredSelection)?.id ?? tracks[0]?.id ?? null;
+    await preparation.refresh({ notify: false });
+    state.selection = trackById(preferredSelection)?.id ?? workspaceTracks()[0]?.id ?? null;
     state.graph = null;
     state.dataError = '';
   } catch (error) {
@@ -568,7 +611,6 @@ async function loadWorkspace(preferredSelection = state.selection) {
   }
   if (!state.dataError) {
     await Promise.all([
-      preparation.refresh(),
       loadMediaInventory(),
       state.route === 'graph' ? loadGraph() : Promise.resolve(),
     ]);
@@ -613,6 +655,7 @@ async function importFiles(files, demo = false) {
     const result = await api(demo ? '/demo' : '/import', { method: 'POST', body: demo ? undefined : form });
     if (result.tracks.length) {
       state.query = '';
+      if (demo) state.showCollection = true;
       await loadWorkspace(result.tracks[0].id);
       if (state.route !== 'workspace') location.hash = 'workspace';
     }
@@ -631,8 +674,8 @@ async function importFiles(files, demo = false) {
   }
 }
 
-function openEdit() {
-  const track = trackById(state.selection);
+function openEdit(id = state.selection) {
+  const track = trackById(id);
   if (!track) return;
   state.editing = track.id;
   const form = $('#edit-form');
@@ -655,7 +698,7 @@ async function updateTrack(remove = false) {
   const editError = $('#edit-error');
   const form = $('#edit-form');
   const fields = Object.fromEntries(new FormData(form));
-  const numericFields = ['bpm', 'energy', 'performance_bpm', 'key_shift'];
+  const numericFields = ['bpm', 'energy', 'performance_bpm', 'key_shift', 'popularity'];
   for (const field of numericFields) fields[field] = fields[field] === '' ? null : Number(fields[field]);
   if (fields.key === '') fields.key = null;
   state.busy = remove ? 'delete' : 'save';
@@ -815,6 +858,7 @@ function updateConnectionPair() {
     button.disabled = !source_id || !target_id || Boolean(duplicate);
   }
   $('#connect-preview').innerHTML = '';
+  connection.preview = null;
   $('#connect-error').hidden = true;
 }
 
@@ -847,7 +891,12 @@ async function submitConnection(save) {
     if (save && before?.proposal && before.method === fields.method) delete body.method;
     const transition = await api(save ? '/transitions' : '/transitions/preview', { method: 'POST', body });
     if (!save) {
-      preview.innerHTML = `<div class="section-heading"><h3>${escape(methodName(transition.method))}</h3><span class="score">${number(transition.score, 0)}<span> / 100</span></span></div>${renderBreakdown(transition)}`;
+      const tracks = [fields.source_id, fields.target_id].map(trackById);
+      const staged = before?.proposal && before.method === fields.method ? before : transition;
+      state.connection.preview = staged;
+      preview.innerHTML = `<div class="preview-tracks">${tracks.map(track => `<span>${coverArt(track)}<span>${escape(track?.title)}</span></span>`).join('')}</div>
+        <div class="section-heading"><h3>${escape(methodName(staged.method))}</h3><span class="score">${number(staged.score, 0)}<span> / 100</span></span></div>
+        <button type="button" class="button primary" data-action="stage-preview">Stage both decks</button>${renderBreakdown(staged)}`;
       return;
     }
     applyConnection(transition);
@@ -871,6 +920,20 @@ async function submitConnection(save) {
 
 function savedConnection(sourceId, targetId) {
   return state.transitions.find(item => item.source_id === sourceId && item.target_id === targetId);
+}
+
+async function stageConnection(id) {
+  const saved = state.transitions.find(item => item.id === id);
+  if (!saved) return;
+  try {
+    const { source_id, target_id, method } = saved;
+    const plan = saved.source_cue && saved.target_cue ? saved : await api('/transitions/preview', {
+      method: 'POST', body: { source_id, target_id, method },
+    });
+    await preparation.stage(plan);
+  } catch (error) {
+    setNotice(error.message, true);
+  }
 }
 
 function applyConnection(transition, sourceId = transition.source_id, targetId = transition.target_id) {
@@ -938,6 +1001,13 @@ function dispatch(action, id) {
       renderTrackList();
       $(`[data-action="sort-tracks"][data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
       break;
+    case 'scope-tracks': {
+      state.showCollection = id === 'all';
+      const tracks = workspaceTracks();
+      if (!tracks.some(track => track.id === state.selection)) state.selection = tracks[0]?.id ?? null;
+      render();
+      break;
+    }
     case 'load-A':
     case 'load-B': void player.loadDeck(action.at(-1), preparation.withCues(trackById(id))); break;
     case 'assistant-settings': void preparation.showAssistantSettings(); break;
@@ -952,6 +1022,14 @@ function dispatch(action, id) {
     case 'edit-connection': openConnection(id); break;
     case 'close-connect': $('#connect-dialog').close(); break;
     case 'preview-connect': void submitConnection(false); break;
+    case 'stage-connection': void stageConnection(id); break;
+    case 'stage-preview': {
+      const preview = state.connection?.preview;
+      if (!preview || state.busy) break;
+      $('#connect-dialog').close();
+      void preparation.stage(preview);
+      break;
+    }
     case 'close-edit': $('#edit-dialog').close(); break;
     case 'ask-delete': $('#delete-confirm').hidden = false; $('#delete-confirm button').focus(); break;
     case 'cancel-delete': $('#delete-confirm').hidden = true; $("[data-action='ask-delete']").focus(); break;
@@ -1072,12 +1150,13 @@ const history = createHistory({
 });
 const playerHost = document.createElement('div');
 playerHost.className = 'player-host';
+const rehearsalHost = document.createElement('div');
+rehearsalHost.className = 'rehearsal-host';
 const player = createPlayer({
-  api, host: playerHost, onStatus: setNotice,
+  api, host: playerHost, rehearsalHost, onStatus: setNotice,
   onBoundaryChange: (track, lane, sections) => persistSections(track, lane, sections),
   onCueChange: (track, seconds) => preparation.saveAuditionCue(track, seconds),
   onRelink: relinkAudio,
-  onPlanChange: plan => preparation.updateAuditionPlan(plan),
 });
 const exportWizard = createExportWizard({ api, escape, icon });
 const preparation = createPreparation({
@@ -1085,6 +1164,23 @@ const preparation = createPreparation({
   notify: setNotice, player, setsRoot: $('#sets'), onChange: renderTrackList,
   busy: () => Boolean(state.busy || history.pending),
   onInspect: id => { selectTrack(id); location.hash = 'workspace'; },
+  onEditTrack: openEdit,
+  onStagePair: async (set, entry, following) => {
+    if (entry.track_id === following.track_id) {
+      const result = await api('/discovery', { method: 'POST', body: {
+        mode: 'planned', set_id: set.id, source_entry_id: entry.id, source_id: entry.track_id,
+      } });
+      if (!result.proposals.length) throw new Error('No rehearsal fits this repeat. Check the track’s BPM and cues.');
+      await preparation.stage(result.proposals[0]);
+      return;
+    }
+    const before = savedConnection(entry.track_id, following.track_id);
+    if (before?.status === 'approved') return stageConnection(before.id);
+    const plan = await api('/transitions/preview', { method: 'POST', body: {
+      source_id: entry.track_id, target_id: following.track_id,
+    } });
+    await preparation.stage(plan);
+  },
   onApprove: approveProposal,
   onExport: set => exportWizard.open(set),
 });

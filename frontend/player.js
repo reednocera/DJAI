@@ -1,3 +1,5 @@
+import { artworkUrl, coverArt } from './artwork.js';
+
 const LANES = {
   songformer: { title: 'Musical', engine: 'SongFormer', field: 'musical_sections' },
   edmformer: { title: 'DJ', engine: 'EDMFormer', field: 'dj_sections' },
@@ -73,7 +75,8 @@ const deckMarkup = name => `
     <div class="player-deck-heading">
       <button class="player-deck-letter" data-player="activate" data-side="${name}"
         aria-label="Make deck ${name} active" aria-pressed="${name === 'A'}">${name}</button>
-      <div class="player-deck-track"><strong data-deck-title>Empty deck</strong><span data-deck-source>Select a track to load.</span></div>
+      ${coverArt()}
+      <div class="player-deck-track"><strong data-deck-title>Empty deck</strong><span data-deck-source>Select a track to load.</span><span data-deck-settings></span></div>
       <button class="player-button player-quiet" data-player="unload" data-side="${name}" aria-label="Unload deck ${name}" hidden>×</button>
     </div>
     <div data-deck-controls hidden>
@@ -82,11 +85,12 @@ const deckMarkup = name => `
       <div class="player-deck-tools">
         <button class="player-button" data-player="deck-play" data-side="${name}" data-deck-play>Play</button>
         <button class="player-button" data-player="deck-cue" data-side="${name}" title="Jump to deck cue">Cue</button>
-        <button class="player-button" data-player="cue-here" data-side="${name}" title="Set deck cue at playhead">Set cue</button>
+        <button class="player-button" data-player="cue-here" data-side="${name}" title="Set deck cue at playhead">Cue here</button>
         <button class="player-button" data-player="solo" data-side="${name}" aria-pressed="false">Solo</button>
         <select data-mode aria-label="Deck ${name} playback settings"><option value="original">Original</option><option value="planned">Planned</option></select>
         <label class="player-deck-volume">Vol <input type="range" min="0" max="1" step=".01" value=".8" aria-label="Deck ${name} volume" data-volume></label>
       </div>
+      <label class="player-cue-time">Handoff cue <input type="number" min="0" step="any" data-cue-seconds aria-label="Deck ${name} handoff cue in seconds"> s</label>
     </div>
   </section>`;
 
@@ -133,9 +137,10 @@ export function createPlayer({
       <div class="player-heading-core"><h3>Rehearsal</h3><span class="player-output">System audio output</span></div>
       <div class="player-controls">
         <button class="player-button" data-player="both">Play both</button>
-        <button class="player-button player-primary" data-player="audition">Rehearse transition</button>
+        <button class="player-button player-primary" data-player="audition">Play handoff</button>
       </div>
     </header>
+    <p class="player-staged" data-staged-pair hidden></p>
     <div class="player-decks">${deckNames.map(deckMarkup).join('')}</div>
     <div class="player-rehearsal-tools">
       <label>Method <select data-method aria-label="Rehearsal method">${Object.entries(METHODS).map(([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label>
@@ -724,6 +729,8 @@ export function createPlayer({
     if (!deck || !track) return;
     cancelPrepare();
     stopDecks();
+    const side = name === 'A' ? 'source' : 'target';
+    if (!options.staging && plan && (plan.proposal ?? plan)[`${side}_id`] !== track.id) setPlan(null);
     mediaControllers.get(name)?.abort();
     const controller = new AbortController();
     mediaControllers.set(name, controller);
@@ -733,7 +740,6 @@ export function createPlayer({
     deck.mode = options.mode === 'planned' ? 'planned' : 'original';
     deck.settings = { ...options };
     const settings = plan?.proposal ?? plan;
-    const side = name === 'A' ? 'source' : 'target';
     const suggested = (settings?.[`${side}_id`] ?? plan?.[`${side}_id`]) === track.id ? settings?.[`${side}_cue`] : null;
     const explicitlySet = options.cue != null || suggested != null;
     const cached = track.cues ?? cueCache.get(track.id);
@@ -742,7 +748,7 @@ export function createPlayer({
     deck.position = deck.cue;
     activeDeck = name;
     refreshDeckUI();
-    status(`Deck ${name} loaded. ${decks.A.track && decks.B.track ? 'Choose Play both or Rehearse transition.' : 'Load another track for a transition.'}`);
+    if (!options.staging) status(`Deck ${name} loaded. ${decks.A.track && decks.B.track ? 'Choose Play both or Rehearse transition.' : 'Load another track for a transition.'}`);
     try {
       const media = await getSource(track, controller.signal);
       if (!controller.signal.aborted) deck.source = media;
@@ -763,6 +769,25 @@ export function createPlayer({
     } catch {
       // Saved cue loading is independent of the deck's source availability.
     }
+  }
+
+  async function stageTransition(next, source, target) {
+    audio.pause();
+    setPlan(next);
+    status('Checking source audio for both decks…');
+    const ready = Promise.all([
+      loadDeck('A', source, { mode: 'planned', staging: true }),
+      loadDeck('B', target, { mode: 'planned', staging: true }),
+    ]);
+    rehearsal.scrollIntoView({ block: 'nearest' });
+    await ready;
+    if (plan !== next) return;
+    const unavailable = deckNames.filter(name => !isAvailable(decks[name].source));
+    if (unavailable.length) {
+      status(`Source audio unavailable on deck ${unavailable.join(' and ')}. Relink the recording from its track preview, then stage again.`);
+      return;
+    }
+    status('Both decks ready. Play the handoff to check the cues and mix.');
   }
 
   function unloadDeck(deck) {
@@ -796,15 +821,34 @@ export function createPlayer({
   function refreshDeckUI() {
     const method = findRehearsal('[data-method]').value;
     rehearsal.hidden = !decks.A.track && !decks.B.track && !plan;
+    const pair = findRehearsal('[data-staged-pair]');
+    pair.hidden = !plan || !decks.A.track || !decks.B.track;
+    pair.textContent = pair.hidden ? '' : `${decks.A.track.title} → ${decks.B.track.title}`;
     for (const deck of Object.values(decks)) {
       const { track, source: media, view, name } = deck;
       const selectedDeck = name === activeDeck;
       view.classList.toggle('is-active', selectedDeck);
       view.querySelector('[data-player="activate"]').setAttribute('aria-pressed', selectedDeck);
       deckField(deck, 'title').textContent = track?.title ?? 'Empty deck';
+      const cover = view.querySelector('.track-cover img');
+      const coverUrl = artworkUrl(track);
+      cover.parentElement.hidden = !track;
+      if ((cover.getAttribute('src') ?? '') !== coverUrl) {
+        cover.classList.remove('has-cover');
+        if (coverUrl) cover.setAttribute('src', coverUrl);
+        else cover.removeAttribute('src');
+      }
       deckField(deck, 'source').textContent = track
         ? (media?.available ? (track.artist || 'Local audio') : media?.message ?? 'Checking source audio…')
         : 'Select a track to load.';
+      if (track) {
+        const performance = wantedSettings(deck, name === 'A' ? 'source' : 'target', method, true);
+        const bpm = deck.mode === 'planned' ? performance.bpm : track.bpm;
+        const shift = deck.mode === 'planned' ? performance.pitch : 0;
+        deckField(deck, 'settings').textContent = `${bpm ? `${Number(bpm.toFixed(2))} BPM` : 'BPM unknown'} · ${shift > 0 ? '+' : ''}${shift} st`;
+      } else {
+        deckField(deck, 'settings').textContent = '';
+      }
       deckField(deck, 'controls').hidden = !track;
       view.querySelector('[data-player="unload"]').hidden = !track;
       view.querySelector('[data-player="solo"]').setAttribute('aria-pressed', name === solo);
@@ -819,6 +863,10 @@ export function createPlayer({
       deckField(deck, 'clip').textContent = deck.clip
         ? `${clock(deck.clip.start)}–${clock(deck.clip.end)} · Cue ${clock(deck.cue, true)}`
         : `Cue ${clock(deck.cue, true)} · Original time`;
+      const cueInput = view.querySelector('[data-cue-seconds]');
+      cueInput.max = Math.max(0, lengthOf(track) - .05);
+      cueInput.disabled = !track || pending;
+      if (document.activeElement !== cueInput) cueInput.value = Number(deck.cue.toFixed(3));
     }
     const allReady = deckNames.every(name => isAvailable(decks[name].source));
     const playing = deckNames.some(name => decks[name].run);
@@ -826,7 +874,7 @@ export function createPlayer({
     both.textContent = pending ? 'Cancel' : playing ? 'Pause both' : 'Play both';
     both.disabled = !pending && !playing && !allReady;
     const auditionButton = rehearseControl('audition');
-    auditionButton.textContent = audition ? 'Stop rehearsal' : 'Rehearse transition';
+    auditionButton.textContent = audition ? 'Stop rehearsal' : 'Play handoff';
     auditionButton.disabled = !allReady || pending;
     auditionButton.title = `Rehearse ${METHODS[method].toLowerCase()} using the loaded tracks`;
     updateDeckClocks();
@@ -956,11 +1004,20 @@ export function createPlayer({
     const voice = context.createBufferSource();
     const envelope = context.createGain();
     const level = context.createGain();
+    const bass = options.bass ? context.createBiquadFilter() : null;
     const available = Math.max(0, clip.buffer.duration - offset);
     const time = options.length ?? available;
     if (available < .005 || time < .005) return;
     voice.buffer = clip.buffer;
-    voice.connect(envelope);
+    if (bass) {
+      bass.type = 'lowshelf';
+      bass.frequency.value = 180;
+      options.bass(bass.gain, when);
+      voice.connect(bass);
+      bass.connect(envelope);
+    } else {
+      voice.connect(envelope);
+    }
     envelope.connect(level);
     level.connect(gainMaster);
     if (options.loop) {
@@ -970,7 +1027,7 @@ export function createPlayer({
     }
     const run = {
       source: voice, volume: level, envelope, clip, start: when, length: time,
-      loop: options.loop ?? null, offset, nodes: [voice, envelope, level],
+      loop: options.loop ?? null, offset, nodes: bass ? [voice, bass, envelope, level] : [voice, envelope, level],
     };
     if (options.automation) options.automation(envelope.gain, when);
     voice.onended = () => {
@@ -1118,7 +1175,8 @@ export function createPlayer({
       const overlap = method === 'hard_cut' ? 0 : Math.max(0, prepared.overlap ?? 0);
       const availableA = Math.max(0, clipA.buffer.duration - clipA.offset);
       const fadeLength = Math.min(overlap, availableA, clipB.buffer.duration);
-      const cut = method === 'hard_cut' || fadeLength < .025;
+      const cut = method === 'hard_cut';
+      if (!cut && fadeLength < .025) throw new Error('The cues leave no room for an overlap. Move the cues, increase the overlap, or select Hard cut.');
       A.position = clipA.start;
       B.position = B.cue;
       solo = null;
@@ -1137,12 +1195,18 @@ export function createPlayer({
         optionsB = { automation: gains(true, crossing, Math.min(.35, fadeLength)) };
       } else {
         if (method === 'loop_transition') {
-          const beats = Math.min(4 * 60 / (clipA.bpm || 120), fadeLength / 2);
-          const end = Math.min(clipA.buffer.duration, clipA.offset + beats);
-          if (end - clipA.offset > .06) optionsA = { loop: { start: clipA.offset, end } };
+          const bar = 240 / (clipA.bpm || 120);
+          const end = clipA.offset + bar;
+          if (end > clipA.buffer.duration + .01) throw new Error('This outgoing cue needs room for a one-bar loop. Set an earlier cue or increase the overlap.');
+          optionsA = { loop: { start: clipA.offset, end: Math.min(clipA.buffer.duration, end) } };
         }
-        optionsA = { ...optionsA, length: clipA.offset + fadeLength, automation: gains(false, crossing, fadeLength) };
-        optionsB = { automation: gains(true, crossing, fadeLength) };
+        const bassSwap = (incoming) => (gain, start) => {
+          gain.setValueAtTime(incoming ? -18 : 0, start);
+          gain.setValueAtTime(incoming ? -18 : 0, crossing + fadeLength * .42);
+          gain.linearRampToValueAtTime(incoming ? 0 : -18, crossing + fadeLength * .58);
+        };
+        optionsA = { ...optionsA, length: clipA.offset + fadeLength, automation: gains(false, crossing, fadeLength), bass: bassSwap(false) };
+        optionsB = { automation: gains(true, crossing, fadeLength), bass: bassSwap(true) };
       }
       const outgoing = startDeck(A, clipA, when, 0, optionsA);
       if (method === 'echo_out' && !cut && outgoing) {
@@ -1353,6 +1417,17 @@ export function createPlayer({
 
   rehearsal.addEventListener('change', event => {
     const deck = decks[event.target.closest('[data-deck]')?.dataset.deck];
+    if ('cueSeconds' in event.target.dataset && deck?.track) {
+      const seconds = event.target.valueAsNumber;
+      if (Number.isFinite(seconds)) {
+        cancelPrepare();
+        stopDecks();
+        deck.cue = clampCue(deck, seconds);
+        deck.position = deck.cue;
+        deck.clip = null;
+      }
+      event.target.value = Number(deck.cue.toFixed(3));
+    }
     if ('mode' in event.target.dataset && deck) {
       const position = clipPosition(deck);
       cancelPrepare();
@@ -1366,6 +1441,7 @@ export function createPlayer({
     }
     if ('method' in event.target.dataset || 'handoff' in event.target.dataset) {
       cancelPrepare();
+      if (audition) stopDecks();
       updateMethodUI();
       onPlanChange?.({
         method: findRehearsal('[data-method]').value,
@@ -1438,7 +1514,7 @@ export function createPlayer({
   }
 
   mount(host, rehearsalHost);
-  return { mount, setTrack, loadDeck, setPlan, dispose };
+  return { mount, setTrack, loadDeck, setPlan, stageTransition, dispose };
 }
 
 function initialWaveform(track) {

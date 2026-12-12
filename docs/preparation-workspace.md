@@ -2,6 +2,8 @@
 
 DJAI keeps its library / analysis / transition-planning layout, with resizable columns, a searchable and sortable track table, saved panel sizes, collapsible analysis details, and explicit Load A / Load B controls. Selecting another track does not replace playing audio. Workspace, Sets, Folder analysis, Transition graph and Approved remain separate navigation views.
 
+The workspace opens with **In sets or graph** selected. This shows songs from your saved sets and either side of an approved transition. Use **All tracks** to browse your collection. Transition discovery still searches the full collection by default.
+
 ## Upgrade without losing your library
 
 Quit DJAI and build the new source using `bash scripts/build-mac.sh`. The Mac application continues using `~/Library/Application Support/DJAI`. Existing metadata, model configuration, track IDs, graph edges, performance settings and notes are retained. The build makes a timestamped backup, and first access also snapshots the existing database before adding preparation/media tables. No backup is automatically restored over your library.
@@ -12,7 +14,15 @@ An older uploaded track may have no retained recording. Use its Relink action to
 
 Play a linked track, seek in the whole-track or detailed waveform, zoom, jump to a section, and save named cues. Section colors are stable across tracks, with separate Musical and DJ lanes; corrected sections take precedence over model output. Colors indicate section meaning rather than frequency bands. Model timing and any BPM-based timing remain estimates unless you have checked them.
 
-Load outgoing and incoming tracks into A and B, set their entrance/exit times, choose a method and overlap, and prepare rehearsal. Each deck can use Original or Planned settings. Planned rendering applies tempo and key shift independently using local FFmpeg. Prepared clips are bounded and Web Audio schedules both from the same clock. Use the crossfader, solo, play-both and keyboard controls to inspect the handoff. The four methods are blend, hard cut, echo out and loop transition. A preview holds a single tempo per deck; a planned blend can hold the incoming track at the outgoing overlap BPM. It does not render a continuous post-handoff tempo ramp or emulate a controller.
+Track, deck, and transition previews use embedded artwork from linked recordings when available. The thumbnails are prepared locally on demand. Tracks without embedded art display a record icon.
+
+Choose **Stage both decks** on a suggestion, saved graph edge, or manual connection preview. In a named set, **Stage →** prepares the next handoff in the sequence. Staging sets up both decks and their planned cues. **Play handoff** starts the audition. Change either cue in seconds, switch between Original and Planned settings, or adjust the method and overlap. These transport edits apply to the rehearsal. To save revised suggestion cues, use **Edit** on the proposal before approving it.
+
+Planned rendering applies tempo and key shift independently using local FFmpeg. Web Audio schedules both clips from the same clock. Blend and loop previews exchange bass during the fade. A loop rehearsal repeats one bar from the outgoing cue when enough audio is available. Echo out and hard cut use independent deck tempos. A planned blend can hold the incoming track at the shared tempo throughout the preview.
+
+## Popularity curve
+
+Open **Sets** to see energy and popularity in running order. Use **Popularity** in a set row or **Edit track** to rate how familiar you expect the song to be to your crowd, from 0 to 100. Each appearance of the song uses that rating. Blank ratings leave visible gaps in the curve.
 
 Audio uses the Mac's selected system output. The persistent transport and loaded decks survive navigation. Space operates the focused transport, and Shift+Space controls both decks when applicable; shortcuts do not consume typing in editable fields.
 
