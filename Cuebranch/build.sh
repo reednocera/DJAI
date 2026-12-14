@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+python3 assemble.py
 build=${1:-2}
 [[ "$build" =~ ^[1-9][0-9]{0,12}$ ]]
 work=$(mktemp -d)

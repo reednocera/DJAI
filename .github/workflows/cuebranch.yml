@@ -19,8 +19,11 @@ jobs:
           node-version: 22
       - working-directory: Cuebranch
         run: |
+          python3 assemble.py
+          git diff --exit-code -- index.html
           npm install --no-save --ignore-scripts playwright@1.56.1
           CHROME=$(which google-chrome) node test.cjs
+          CHROME=$(which google-chrome) node import-test.cjs
           bash test-update.sh
   deploy:
     if: github.ref == 'refs/heads/main'

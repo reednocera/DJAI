@@ -1,7 +1,7 @@
 import Cocoa
 import WebKit
 
-final class Cuebranch: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
+final class Cuebranch: NSObject, NSApplicationDelegate, WKUIDelegate, WKScriptMessageHandler {
     var window: NSWindow!
     var web: WKWebView!
     let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -91,6 +91,7 @@ final class Cuebranch: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
         window.center()
         window.setFrameAutosaveName("CuebranchMap")
         web = WKWebView(frame: window.contentView!.bounds, configuration: config)
+        web.uiDelegate = self
         window.contentView = web
         let page = Bundle.main.url(forResource: "index", withExtension: "html")!
         web.loadFileURL(page, allowingReadAccessTo: page)
@@ -98,6 +99,18 @@ final class Cuebranch: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
         NSApp.activate(ignoringOtherApps: true)
         check(false)
         timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in self?.check(false) }
+    }
+
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        guard frame.isMainFrame else { completionHandler(nil); return }
+        let panel = NSOpenPanel()
+        panel.title = "Import Rekordbox XML or audio files"
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = false
+        panel.beginSheetModal(for: window) { response in
+            completionHandler(response == .OK ? panel.urls : nil)
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

@@ -80,11 +80,32 @@ body.focus{grid-template-columns:minmax(0,1fr)}
 .focus aside,[hidden]{display:none!important}
 @media(max-width:800px){body{grid-template-columns:190px minmax(0,1fr)}header{padding:0 10px}#status{font-size:10px}.bar{padding:10px}.bar #current{flex-basis:40%}footer span:first-child{display:none}}
 @media(max-width:610px){body{display:flex;flex-direction:column}header{flex:none;height:54px;gap:6px}header svg{width:22px}h1{font-size:17px}header button{font-size:12px;padding:8px}#status{max-width:68px}aside{height:23vh;padding:8px}.section{display:none}#list button{padding:7px 10px}main{flex:1;min-height:0}.bar{gap:6px}.bar #current{flex:1}.bar button{font-size:12px}.group{order:3}.labels{font-size:10px}}
+
+#files{display:none}
+#songNotes{padding:11px 21px;color:var(--purple);background:#181620;border-bottom:1px solid var(--line);white-space:pre-wrap;max-height:100px;overflow:auto;overflow-wrap:anywhere}
+#modal{max-height:90vh;overflow-y:auto}
+#modal:has(.records){width:min(680px,94vw)}
+#fields,#form,#fields>*,#newSong>*{min-width:0}
+#progress,.issues,.relation,.comment{overflow-wrap:anywhere}
+#meter{width:100%;accent-color:var(--accent)}
+.records{max-height:44vh;overflow:auto}
+.records>div{display:grid;grid-template-columns:minmax(0,2fr) 1fr 1fr;gap:14px;align-items:center;padding:11px 4px;border-top:1px solid var(--line)}
+.records>div span{min-width:0}
+.records small{font-size:12px}
+.issues{max-height:110px;overflow:auto;color:#ffb99c}
+.relation{padding:14px;border:1px solid var(--line);border-radius:8px;background:#101214;display:grid;gap:7px}
+#fields>small,.relation strong,.relation small,.comment{white-space:normal;line-height:1.4}
+.relation p{font:13px var(--mono)}
+.fit{display:flex;white-space:normal;gap:7px;margin-top:10px;font-size:12px;letter-spacing:-.1px}
+.close{color:var(--accent)}.far{color:#ffae8b}.medium{color:#ffdb96}.unknown{color:var(--dim)}
+.source{font-size:11px;color:var(--dim)}
+#list small:last-child{font:11px var(--mono)}
+@media(max-width:610px){header{flex-wrap:wrap;height:auto;padding:8px}#status{display:none}#focus{margin-left:auto}.bar #current{flex-basis:45%}.records>div{grid-template-columns:1fr 1fr}.records>div span:first-child{grid-column:span 2}}
 </style>
-<header><svg width="30" height="32" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 16h23M9 16C18 16 13 5 23 5h5M9 16c9 0 4 11 14 11h5" fill="none" stroke="currentColor" stroke-width="2.6"/><g fill="currentColor"><circle cx="5" cy="16" r="4"/><circle cx="27" cy="5" r="3"/><circle cx="27" cy="16" r="3"/><circle cx="27" cy="27" r="3"/></g></svg><h1>Cuebranch</h1><span id="status" role="status"></span><button id="focus" aria-pressed="false">Hide songs</button><button id="add" class="primary" disabled>＋ Song</button></header>
+<header><svg width="30" height="32" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 16h23M9 16C18 16 13 5 23 5h5M9 16c9 0 4 11 14 11h5" fill="none" stroke="currentColor" stroke-width="2.6"/><g fill="currentColor"><circle cx="5" cy="16" r="4"/><circle cx="27" cy="5" r="3"/><circle cx="27" cy="16" r="3"/><circle cx="27" cy="27" r="3"/></g></svg><h1>Cuebranch</h1><span id="status" role="status"></span><button id="focus" aria-pressed="false">Hide songs</button><input type="file" id="files" multiple accept=".xml,.wav,.mp3,.flac,.aac,.m4a,.aif,.aiff,.ogg,audio/*"><button id="import" disabled title="Rekordbox XML or local audio files">Import</button><button id="add" class="primary" disabled>＋ Song</button></header>
 <aside><input type="search" id="search" aria-label="Search songs" placeholder="Search songs or artists"><div class="section">Songs <span id="total"></span></div><div id="list"></div></aside>
-<main><div class="bar" id="bar" hidden><button id="back" aria-label="Previous song">←</button><strong id="current"></strong><button id="edit">Edit song</button><div class="group"><button id="out">Mix into</button><button id="in">Mix from</button></div><button id="link" class="primary">＋ Transition</button></div>
-<div id="map"></div><footer hidden id="footer"><span>Select a song to follow its branches. Select a note to edit the transition.</span><span id="count"></span></footer></main>
+<main><div class="bar" id="bar" hidden><button id="back" aria-label="Previous song">←</button><strong id="current"></strong><button id="compare">Compare</button><button id="edit">Edit song</button><div class="group"><button id="out">Mix into</button><button id="in">Mix from</button></div><button id="link" class="primary">＋ Transition</button></div>
+<div id="songNotes" hidden></div><div id="map"></div><footer hidden id="footer"><span>Select a song to follow its branches. Select a note to edit the transition.</span><span id="count"></span></footer></main>
 <dialog id="modal"><form id="form"><h2 id="heading"></h2><div id="fields"></div><p id="error" role="alert" hidden></p><div class="row"><button id="remove" type="button" class="danger">Delete</button><button id="cancel" type="button">Cancel</button><button id="save" class="primary">Save</button></div></form></dialog>
 <script>
 'use strict';
@@ -105,7 +126,7 @@ function load(raw){
     data=obj;
     if(!song(data.current))data.current=data.songs[0]?.id??null;
     ready=true;
-    $('add').disabled=false;
+    $('add').disabled=$('import').disabled=false;
     $('status').textContent=bridge?'On this Mac':'This browser';
     render();
   }catch{failed()}
@@ -152,19 +173,23 @@ function list(){
   const counts=new Map();
   for(const l of data.links)counts.set(l.from,1+(counts.get(l.from)||0));
   const items=data.songs.filter(s=>(s.title+' '+s.artist).toLowerCase().includes(q)).sort((a,b)=>a.title.localeCompare(b.title));
-  $('list').innerHTML=items.map(s=>`<button data-song="${esc(s.id)}" aria-current="${s.id===data.current}"><span><strong>${esc(s.title)}</strong><small>${esc(s.artist)}</small></span><b>${counts.get(s.id)||0} →</b></button>`).join('')||'<p>'+(data.songs.length?'No matching songs.':'Your songs will appear here.')+'</p>';
+  $('list').innerHTML=items.map(s=>`<button data-song="${esc(s.id)}" aria-current="${s.id===data.current}"><span><strong>${esc(s.title)}</strong><small>${esc(s.artist)}</small><small>${esc([s.bpm?s.bpm+' BPM':'',s.key].filter(Boolean).join(' · '))}</small></span><b>${counts.get(s.id)||0} →</b></button>`).join('')||'<p>'+(data.songs.length?'No matching songs.':'Your songs will appear here.')+'</p>';
 }
 function render(){
   list();
   trail=trail.filter(id=>song(id)&&id!==data.current);
   $('back').disabled=!trail.length;
+  $('compare').disabled=data.songs.length<2;
+  const current=song(data.current);
+  $('songNotes').textContent=[current?.notes,current?.comment].filter(Boolean).join(' · ');
+  $('songNotes').hidden=!$('songNotes').textContent;
   $('bar').hidden=$('footer').hidden=!data.current;
   $('out').setAttribute('aria-pressed',!incoming);
   $('in').setAttribute('aria-pressed',incoming);
   const map=$('map');
   if(!data.current){
-    map.innerHTML='<div class="center"><section><div class="tag">Song map</div><h2>Start with a song</h2><p>Enter a title, then connect it to a song you like to mix into.</p><button class="primary" id="first">Add first song</button></section></div>';
-    $('first').onclick=()=>songForm();
+    map.innerHTML='<div class="center"><section><div class="tag">Song map</div><h2>Start with a song</h2><p>Import a Rekordbox collection XML or drop audio files here to analyze BPM and key locally. You can also enter a song by hand.</p><button class="primary" id="first">Add first song</button> <button id="firstImport">Import files</button></section></div>';
+    $('first').onclick=()=>songForm();$('firstImport').onclick=()=>$('files').click();
     return;
   }
   $('current').textContent=song(data.current).title;
@@ -176,7 +201,7 @@ function render(){
     edges.get(id).push(l);
   }
   const nodes=[],paths=[];
-  const width=Math.max(840,map.clientWidth),step=width/3,w=Math.min(330,step-62),row=164;
+  const width=Math.max(840,map.clientWidth),step=width/3,w=Math.min(330,step-62),row=190;
   const target=l=>incoming?l.from:l.to;
   const levels=(edges.get(data.current)||[]).reduce((n,l)=>n+(edges.get(target(l))?.length||1),0)>60?1:2;
   let slot=0;
@@ -189,9 +214,11 @@ function render(){
       paths.push(`<path d="M${a} ${y} C${m} ${y} ${m} ${yy} ${b} ${yy}" stroke="${depth?'#9882d4':'#aeda64'}" stroke-width="2" fill="none"/><path d="${incoming?'M'+(a+9)+' '+(y-4)+'l-8 4 8 4':'M'+(b-9)+' '+(yy-4)+'l8 4-8 4'}" fill="${depth?'#bdaaff':'#c0f862'}"/>`);
     }
     const s=songs.get(id);
+    const pair=edge?fit(songs.get(edge.from),songs.get(edge.to)):null;
     nodes.push(`<div class="node ${depth?'':'root'}" style="width:${w}px;left:${x-w/2}px;top:${y}px;transform:translateY(-50%)">
       <button class="track" data-song="${esc(id)}" title="${esc(s.title)}"><strong>${esc(s.title)}</strong><small>${esc(s.artist)}</small>
-      ${s.bpm||s.key?`<div class="meta">${s.bpm?esc(s.bpm)+' BPM':''}<b>${esc(s.key)}</b></div>`:''}</button>
+      ${s.bpm||s.key?`<div class="meta">${s.bpm?esc(s.bpm)+' BPM':''}<b>${esc(s.key)}</b></div>`:''}
+      ${pair?`<div class="fit"><span class="${pair.tone}">${pair.harmony}</span><span class="${pair.tempo}">${pair.pace}</span></div>`:''}</button>
       ${edge?`<button class="note" data-link="${esc(edge.id)}" title="${esc(edge.note||'Edit transition')}">${esc(edge.note||'Edit transition')}</button>`:'<button class="note" id="branch">Add transition</button>'}</div>`);
     return y;
   }
@@ -204,6 +231,7 @@ function render(){
   map.scrollLeft=0;map.scrollTop=Math.max(0,center-map.clientHeight/2+20);
 }
 function show(title,fields,onSave,onDelete){
+  $('save').disabled=false;$('cancel').hidden=false;$('save').textContent='Save';
   $('heading').textContent=title;$('fields').innerHTML=fields;
   $('remove').hidden=!onDelete;$('error').hidden=true;
   submit=onSave;remove=onDelete;
@@ -214,22 +242,33 @@ function songFields(s={}){
   return `<label>Title<input name="title" required maxlength="140" value="${esc(s.title)}"></label>
   <label>Artist<input name="artist" maxlength="140" value="${esc(s.artist)}"></label>
   <div class="row"><label>BPM<input name="bpm" type="number" min="1" max="999" step="any" value="${esc(s.bpm)}"></label>
-  <label>Key<input name="key" maxlength="18" value="${esc(s.key)}"></label></div>`;
+  <label>Key<input name="key" maxlength="18" value="${esc(s.key)}"></label></div>
+  ${s.id?`<div class="source">BPM · ${esc(s.bpmSource||(s.bpm?'Manual':'Unknown'))} &nbsp; Key · ${esc(s.keySource||(s.key?'Manual':'Unknown'))}</div>`:''}
+  ${s.bpmSource?.startsWith('Audio')?'<div class="row"><button type="button" id="halve">½ BPM</button><button type="button" id="twice">2× BPM</button><small>Check the beat count</small></div>':''}
+  <label>Song notes<textarea name="notes" rows="3" maxlength="4000" placeholder="Intro, crowd reaction or a cue to remember">${esc(s.notes)}</textarea></label>
+  ${s.comment?`<small class="comment">Rekordbox · ${esc(s.comment)}</small>`:''}`;
 }
 function readSong(f,id=newId()){
-  const item={id,...Object.fromEntries(['title','artist','bpm','key'].map(k=>[k,f.get(k).trim()]))};
+  const item={id,...Object.fromEntries(['title','artist','bpm','key','notes'].map(k=>[k,f.get(k).trim()]))};
   if(!item.title){warn('Enter a song title.');return}
   return item;
 }
 function songForm(s){
   show(s?'Edit song':'Add song',songFields(s),f=>{
     const item=readSong(f,s?.id);if(!item)return;
-    const songs=s?data.songs.map(other=>other.id===s.id?item:other):[...data.songs,item];
+    if(s)for(const field of ['key','bpm'])if((s[field]||'')!==item[field])item[field+'Source']='Manual';
+    const songs=s?data.songs.map(other=>other.id===s.id?{...s,...item}:other):[...data.songs,item];
     commit({...data,songs,current:item.id});
   },s?()=>{
     const links=data.links.filter(l=>l.from!==s.id&&l.to!==s.id),songs=data.songs.filter(other=>other.id!==s.id);
     confirmRemoval('Delete '+s.title+' and its '+(data.links.length-links.length)+' linked transitions?',{...data,songs,links,current:songs[0]?.id??null});
   }:null);
+  if($('halve'))for(const [id,scale] of [['halve',.5],['twice',2]]){
+    $(id).onclick=()=>{
+      const field=$('form').elements.bpm;
+      if(field.value*scale>=1&&field.value*scale<=999)field.value=tempoText(field.value*scale);
+    };
+  }
 }
 function confirmRemoval(msg,next){
   $('fields').innerHTML='<p>'+esc(msg)+'</p>';
@@ -240,7 +279,7 @@ function linkForm(link){
   const root=song(data.current);
   const label=link?song(link.from).title+' → '+song(link.to).title:incoming?'Mix into '+root.title:'Mix from '+root.title;
   const choices=data.songs.filter(s=>s!==root).sort((a,b)=>a.title.localeCompare(b.title));
-  const pick=link?'':`<label>${incoming?'Previous song':'Next song'}<select name="other" id="other"><option value="">＋ New song</option>${choices.map(s=>`<option value="${esc(s.id)}">${esc(s.title)}${s.artist?' · '+esc(s.artist):''}</option>`).join('')}</select></label><div id="newSong"></div>`;
+  const pick=link?relation(song(link.from),song(link.to)):`<label>${incoming?'Previous song':'Next song'}<select name="other" id="other"><option value="">＋ New song</option>${choices.map(s=>`<option value="${esc(s.id)}">${esc(s.title)}${s.artist?' · '+esc(s.artist):''}</option>`).join('')}</select></label><div id="newSong"></div>`;
   show(link?'Edit transition':'Add transition',`<strong>${esc(label)}</strong>${pick}<label>Transition note<textarea rows="3" name="note" maxlength="3000" placeholder="Cue, timing or mix technique">${esc(link?.note)}</textarea></label>`,f=>{
     const note=f.get('note').trim();
     if(link)return commit({...data,links:data.links.map(l=>l===link?{...l,note}:l)});
@@ -251,7 +290,10 @@ function linkForm(link){
     commit({...data,songs:existing?data.songs:[...data.songs,other],links:[...data.links,{id:newId(),from,to,note}]});
   },link?()=>confirmRemoval('Remove this transition? Both songs will stay.',{...data,links:data.links.filter(l=>l!==link)}):null);
   if(!link){
-    $('other').onchange=()=>{$('newSong').innerHTML=$('other').value?'':songFields()};
+    $('other').onchange=()=>{
+      const other=song($('other').value);
+      $('newSong').innerHTML=other?(incoming?relation(other,root):relation(root,other)):songFields();
+    };
     $('other').onchange();
     if(!choices.length)$('newSong').querySelector('input').focus();
   }
@@ -261,7 +303,7 @@ $('edit').onclick=()=>songForm(song(data.current));
 $('link').onclick=()=>linkForm();
 $('cancel').onclick=()=>$('modal').close();
 $('modal').oncancel=e=>{if(pending)e.preventDefault()};
-$('modal').onclose=()=>{$('save').textContent='Save'};
+$('modal').onclose=()=>{if($('modal').open)return;task=null;$('save').disabled=false;$('cancel').hidden=false;$('save').textContent='Save'};
 $('remove').onclick=()=>remove();
 $('form').onsubmit=e=>{e.preventDefault();submit(new FormData(e.target))};
 $('search').oninput=list;
@@ -281,5 +323,365 @@ document.addEventListener('click',e=>{
 });
 let timer;
 window.onresize=()=>{clearTimeout(timer);if(ready)timer=setTimeout(render,70)};
+// Camelot pitch classes, indexed from 1A (Ab minor) and 1B (B major).
+const wheel={A:[8,3,10,5,0,7,2,9,4,11,6,1],B:[11,6,1,8,3,10,5,0,7,2,9,4]};
+function camelot(raw){
+  const name=String(raw||'').trim().replace(/♭/g,'b').replace(/♯/g,'#').replace(/\s+/g,'');
+  const code=name.match(/^0?([1-9]|1[012])([ab])$/i);
+  if(code)return Number(code[1])+code[2].toUpperCase();
+  const match=name.match(/^([a-g])([#b]?)(maj(?:or)?|min(?:or)?|m)?$/i);
+  if(!match)return '';
+  const pitch=({C:0,D:2,E:4,F:5,G:7,A:9,B:11}[match[1].toUpperCase()]+(match[2]==='#'?1:match[2]?-1:0)+12)%12;
+  const side=match[3]==='m'||/^min/i.test(match[3])?'A':'B';
+  return (wheel[side].indexOf(pitch)+1)+side;
+}
+function fit(a,b){
+  const x=camelot(a.key),y=camelot(b.key);
+  let harmony='Key unknown',tone='unknown';
+  if(x&&y){
+    const gap=Math.abs(parseInt(x)-parseInt(y));
+    if(x===y){harmony='Same key';tone='close'}
+    else if(!gap){harmony='Relative keys';tone='close'}
+    else if([1,11].includes(gap)&&x.at(-1)===y.at(-1)){harmony='Neighboring keys';tone='close'}
+    else {harmony='Distant keys';tone='far'}
+  }
+  if(!(Number(a.bpm)>0&&Number(b.bpm)>0))return {x,y,harmony,tone,pace:'Tempo unknown',tempo:'unknown'};
+  const ratio=a.bpm/b.bpm,scale=[1,2,.5].sort((i,j)=>Math.abs(Math.log(ratio/i))-Math.abs(Math.log(ratio/j)))[0];
+  const pct=100*(ratio/scale-1);
+  const pace=(scale===1?'':scale===2?'2× · ':'½× · ')+(Math.abs(pct)<.005?'Same tempo':(pct>0?'+':'')+pct.toFixed(2)+'%');
+  return {x,y,harmony,tone,pace,tempo:Math.abs(pct)<=3.000001?'close':Math.abs(pct)<=8.000001?'medium':'far'};
+}
+
+// Local DSP. Estimate beat period from transient energy and independently
+// estimate pitch-class distributions from spectral peaks in overlapping frames.
+function estimateBeat(samples,rate){
+  const hop=Math.round(rate*.005),fps=rate/hop;
+  const n=Math.floor(samples.length/hop),env=new Float64Array(n);
+  let peak=0;
+  const size=512,win=Float64Array.from({length:size},(_,i)=>.5-.5*Math.cos(2*Math.PI*i/size));
+  const real=new Float64Array(size),imag=new Float64Array(size),last=new Float64Array(size/2);
+  for(let i=0;i*hop+size<=samples.length;i++){
+    for(let j=0;j<size;j++)real[j]=samples[i*hop+j]*win[j];
+    imag.fill(0);spectrum(real,imag);
+    for(let j=1;j<size/2;j++){
+      const x=Math.log1p(Math.sqrt(real[j]**2+imag[j]**2)*3);
+      env[i]+=Math.max(0,x-last[j]-.015);
+      last[j]=x;
+    }
+    if(i<2)env[i]=0;
+    peak=Math.max(peak,env[i]);
+  }
+  const threshold=env.reduce((x,y)=>x+y,0)/n*1.5;
+  for(let i=0;i<n;i++)env[i]=Math.max(0,env[i]-threshold);
+  if(n<fps*5||peak<.02)return null;
+  const flux=new Float64Array(n);
+  let power=0;
+  for(let i=2;i<n-2;i++){
+    flux[i]=(env[i-2]+2*env[i-1]+3*env[i]+2*env[i+1]+env[i+2])/9;
+    power+=flux[i]**2;
+  }
+  const corr=new Float64Array(Math.ceil(fps*4.2));
+  for(let lag=1;lag<corr.length;lag++){
+    let dot=0;
+    for(let j=lag;j<n;j++)dot+=flux[j]*flux[j-lag];
+    corr[lag]=dot/(power||1)*n/(n-lag);
+  }
+  const at=x=>corr[Math.floor(x)]*(1-x%1)+corr[Math.ceil(x)]*(x%1);
+  let best=0,bpm=0;
+  for(let k=6000;k<=19000;k+=2){
+    const t=6000*fps/k;
+    const score=(at(t)+.65*at(2*t)+.45*at(3*t)+.35*at(4*t))*(1-.10*Math.abs(Math.log2(k/12200)));
+    if(score>best){best=score;bpm=k/100}
+  }
+  if(best<.45)return null;
+  let ambiguous=false;
+  if(bpm<=95){
+    const half=30*fps/bpm;
+    // An alternating backbeat can correlate more strongly one bar apart.
+    // Prefer the faster pulse only if both odd subdivisions repeat.
+    const ratio=Math.min(at(half)/at(2*half),at(3*half)/at(4*half));
+    if(ratio>(bpm<81?.24:.90)){
+      bpm*=2;
+      ambiguous=ratio<.85;
+    }
+  }
+  // Sub-frame parabolic refinement at several multiples of the pulse.
+  let num=0,den=0;
+  for(let k=1;k<=4;k++){
+    const pos=k*60*fps/bpm;
+    let i=Math.round(pos);
+    for(let j=i-2;j<=Math.round(pos)+2;j++)if(corr[j]>corr[i])i=j;
+    const curvature=2*corr[i]-corr[i-1]-corr[i+1];
+    if(curvature<1e-5)continue;
+    const lag=i+(corr[i+1]-corr[i-1])/(2*curvature);
+    num+=k*lag*corr[i];den+=k*k*corr[i];
+  }
+  if(!den)return null;
+  let period=num/den;
+  // Refine across the full clip, using the dominant phase to exclude offbeats.
+  for(let pass=0;pass<2;pass++){
+    let cs=0,sn=0;
+    for(let i=0;i<n;i++){cs+=flux[i]*Math.cos(2*Math.PI*i/period);sn+=flux[i]*Math.sin(2*Math.PI*i/period)}
+    const phase=Math.atan2(sn,cs)/(2*Math.PI);
+    let weight=0,x=0,y=0,xx=0,xy=0;
+    for(let i=0;i<n;i++){
+      const k=Math.round(i/period-phase);
+      if(Math.abs(i/period-phase-k)>.10)continue;
+      const w=flux[i];
+      weight+=w;x+=w*k;y+=w*i;xx+=w*k*k;xy+=w*i*k;
+    }
+    const refined=(weight*xy-x*y)/(weight*xx-x*x);
+    if(Math.abs(refined-period)<period*.02)period=refined;
+  }
+  return {bpm:60*fps/period,strength:best,ambiguous};
+}
+function spectrum(re,im){
+  const n=re.length;
+  for(let i=1,j=0;i<n;i++){
+    let bit=n>>1;
+    while(j&bit){j^=bit;bit>>=1}
+    j|=bit;
+    if(i<j){const x=re[i];re[i]=re[j];re[j]=x}
+  }
+  for(let size=2;size<=n;size*=2){
+    const c=Math.cos(-2*Math.PI/size),s=Math.sin(-2*Math.PI/size);
+    for(let start=0;start<n;start+=size){
+      let x=1,y=0;
+      for(let a=start;a<start+size/2;a++){
+        const b=a+size/2,real=x*re[b]-y*im[b],imag=y*re[b]+x*im[b];
+        re[b]=re[a]-real;im[b]=im[a]-imag;re[a]+=real;im[a]+=imag;
+        const u=x*c-y*s;y=x*s+y*c;x=u;
+      }
+    }
+  }
+}
+function chroma(samples,rate){
+  const n=4096,window=Float64Array.from({length:n},(_,i)=>.5-.5*Math.cos(2*Math.PI*i/n));
+  const r=new Float64Array(n),im=new Float64Array(n),bins=new Float64Array(12);
+  const lo=Math.ceil(54*n/rate),end=Math.floor(1850*n/rate);
+  for(let start=0;start+n<=samples.length;start+=1024){
+    for(let j=0;j<n;j++)r[j]=samples[start+j]*window[j];
+    im.fill(0);spectrum(r,im);
+    let max=0;
+    for(let i=lo-1;i<=end+1;i++){
+      r[i]=Math.sqrt(r[i]*r[i]+im[i]*im[i]);max=Math.max(max,r[i]);
+    }
+    if(max<.05)continue;
+    for(let i=lo;i<=end;i++){
+      if(r[i]<max*.07||r[i]<=r[i-1]||r[i]<r[i+1])continue;
+      const hz=(i+.5*(r[i+1]-r[i-1])/(2*r[i]-r[i-1]-r[i+1]))*rate/n;
+      const pitch=69+12*Math.log2(hz/440),note=Math.round(pitch);
+      bins[note%12]+=Math.pow(r[i]/max,.72)*Math.exp(-6*(pitch-note)**2)*(hz<200?1.15:1);
+    }
+  }
+  return bins;
+}
+function keyEstimate(bins){
+  const total=bins.reduce((x,y)=>x+y,0);
+  if(total<10||bins.filter(v=>v>total*.055).length<3)return null;
+  const scores=[];
+  const profiles={B:[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],A:[6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17]};
+  for(const [side,p] of Object.entries(profiles)){
+    const mean=p.reduce((a,b)=>a+b)/12;
+    for(let root=0;root<12;root++){
+      let dot=0,xx=0,yy=0;
+      for(let j=0;j<12;j++){
+        const a=p[j]-mean,b=bins[(root+j)%12]/total-1/12;
+        dot+=a*b;xx+=a*a;yy+=b*b;
+      }
+      scores.push({key:wheel[side].indexOf(root)+1+side,score:dot/Math.sqrt(xx*yy||1)});
+    }
+  }
+  scores.sort((a,b)=>b.score-a.score);
+  const best=scores[0];
+  return best.score>.52?{...best,margin:best.score-scores[1].score}:null;
+}
+async function analyze(samples,rate,stop){
+  const length=Math.min(samples.length,Math.floor(rate*30)),sections=Math.min(3,Math.max(1,Math.floor(samples.length/length)));
+  const beats=[],keys=[],sum=new Float64Array(12);
+  for(let i=0;i<sections;i++){
+    if(stop())return {};
+    const start=Math.floor((samples.length-length)*(i+.5)/sections),clip=samples.subarray(start,start+length);
+    const beat=estimateBeat(clip,rate),bins=chroma(clip,rate);
+    if(beat)beats.push(beat);
+    keys.push(keyEstimate(bins)?.key);
+    bins.forEach((v,j)=>sum[j]+=v);
+    await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  const result=keyEstimate(sum);
+  beats.sort((a,b)=>a.bpm-b.bpm);
+  const beat=beats[Math.floor(beats.length/2)];
+  return {bpm:beat?String(+beat.bpm.toFixed(2)):'',key:result?.key||'',
+    bpmSource:beat?(sections>1&&beats.length===sections&&beats.every(b=>Math.abs(b.bpm-beat.bpm)<.35&&!b.ambiguous&&b.strength>.95)?'Audio · steady':'Audio · review'):'',
+    keySource:result?(result.margin>.12&&sections>1&&keys.every(k=>k===result.key)?'Audio · consistent':'Audio · review'):''};
+}
+
+// File reads are limited to the user's selection. A Rekordbox Location is
+// an identifier, never a URL to fetch or a path to open.
+const normalize=v=>String(v||'').normalize('NFC').trim().toLowerCase();
+const tempoText=v=>Number(v)>0&&Number(v)<1000?String(+Number(v).toFixed(4)):'';
+function rekordbox(xml){
+  if(/<!DOCTYPE|<!ENTITY/i.test(xml))throw Error('Unsupported XML declarations');
+  const doc=new DOMParser().parseFromString(xml,'application/xml');
+  const collection=doc.querySelector('DJ_PLAYLISTS > COLLECTION');
+  if(doc.querySelector('parsererror')||!collection)throw Error('Expected a Rekordbox collection XML export');
+  const rows=[];
+  for(const t of collection.children){
+    if(t.tagName!=='TRACK')continue;
+    const attr=k=>(t.getAttribute(k)||'').trim();
+    const location=attr('Location'),id=attr('TrackID');
+    let file=location.split('/').at(-1);
+    try{file=decodeURIComponent(file)}catch{}
+    const title=attr('Name')||file.replace(/\.[^.]+$/,'');
+    if(!title)continue;
+    const tempi=[...t.querySelectorAll('TEMPO')].map(el=>Number(el.getAttribute('Bpm'))).filter(v=>v>0);
+    const variable=tempi.some(v=>Math.abs(v-tempi[0])>.5);
+    const bpm=tempoText(attr('AverageBpm'))||tempoText(tempi[0]),key=attr('Tonality');
+    rows.push({title,artist:attr('Artist'),bpm,key,file,location,rbID:id,comment:attr('Comments'),
+      bpmSource:bpm?(variable?'Rekordbox · variable':'Rekordbox'):'',keySource:key?'Rekordbox':''});
+  }
+  if(!rows.length)throw Error('No named tracks in the collection');
+  return rows;
+}
+function mp3Tags(buffer){
+  const b=new Uint8Array(buffer),ascii=(at,n)=>String.fromCharCode(...b.subarray(at,at+n));
+  if(ascii(0,3)!=='ID3'||![3,4].includes(b[3])||b[5]&0xc0)return {};
+  const size=(at,base)=>b.subarray(at,at+4).reduce((v,x)=>v*base+x,0);
+  const end=Math.min(b.length,10+size(6,128)),tags={};
+  for(let i=10;i+10<=end;){
+    const tag=ascii(i,4),length=size(i+4,b[3]===4?128:256);
+    i+=10;
+    if(length<1||i+length>end||!tag.charCodeAt(0))break;
+    if(['TIT2','TPE1','TBPM','TKEY'].includes(tag)&&length<16384){
+      const enc=['windows-1252','utf-16','utf-16be','utf-8'][b[i]];
+      if(enc)tags[tag]=new TextDecoder(enc).decode(b.subarray(i+1,i+length)).split('\0')[0].trim();
+    }
+    i+=length;
+  }
+  return tags;
+}
+async function recording(file,stop){
+  const buffer=await file.arrayBuffer();
+  const digest=await crypto.subtle.digest('SHA-256',buffer);
+  const hash=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('');
+  const tags=mp3Tags(buffer);
+  const names=file.name.replace(/\.[^.]+$/,'').split(' - ');
+  const artist=tags.TPE1||(names.length>1?names.shift():'');
+  const title=tags.TIT2||names.join(' - ');
+  const ctx=new OfflineAudioContext(1,1,11025);
+  const audio=await ctx.decodeAudioData(buffer);
+  const mono=audio.getChannelData(0);
+  if(audio.numberOfChannels>1){
+    const other=audio.getChannelData(1);
+    for(let i=0;i<mono.length;i++)mono[i]=(mono[i]+other[i])/2;
+  }
+  const info=await analyze(mono,audio.sampleRate,stop);
+  if(tempoText(tags.TBPM)){info.bpm=tempoText(tags.TBPM);info.bpmSource='File tag'}
+  if(camelot(tags.TKEY)){info.key=tags.TKEY;info.keySource='File tag'}
+  return {hash,file:file.name,title,artist,...info};
+}
+function mergeSongs(original,rows){
+  const songs=original.map(s=>({...s}));
+  const changed=new Set(),added=new Set();
+  let skipped=0;
+  for(const row of rows){
+    let s=songs.find(t=>row.hash&&t.hash===row.hash||row.location&&t.location===row.location);
+    if(!s&&row.rbID&&!row.location)s=songs.find(t=>!t.location&&t.rbID===row.rbID&&normalize(t.title)===normalize(row.title));
+    if(!s&&row.file){
+      const matches=songs.filter(t=>normalize(t.file)===normalize(row.file)&&
+        (row.hash?t.location&&!t.hash:t.hash&&!t.location));
+      if(matches.length===1&&normalize(matches[0].title)===normalize(row.title))s=matches[0];
+    }
+    if(!s){
+      s={...row,id:newId(),notes:''};
+      songs.push(s);added.add(s.id);continue;
+    }
+    const before=JSON.stringify(s);
+    for(const field of ['hash','location','rbID','file'])if(row[field])s[field]=row[field];
+    if(row.comment)s.comment=row.comment;
+    for(const field of ['bpm','key']){
+      const source=field+'Source';
+      const manual=s[source]==='Manual'||(!s[source]&&s[field]);
+      if(row[field]&&!manual&&(!s[field]||row[source]?.startsWith('Rekordbox')||
+        (!s[source]?.startsWith('Rekordbox')&&(s[source]!=='File tag'||row[source]==='File tag')))){
+        s[field]=row[field];s[source]=row[source];
+      }
+    }
+    if(before===JSON.stringify(s))skipped++;
+    else if(!added.has(s.id))changed.add(s.id);
+  }
+  return {songs,added:added.size,changed:changed.size,skipped};
+}
+let task=null;
+async function importFiles(selected){
+  const files=Array.from(selected);
+  if(!ready||pending||!files.length||$('modal').open)return;
+  const job={};task=job;
+  const stop=()=>task!==job;
+  const rows=[],errors=[];
+  let result;
+  show('Import songs','<p id="progress" role="status"></p><progress id="meter"></progress>',()=>{
+    if(result)commit({...data,songs:result.songs,current:data.current||result.songs[0]?.id});
+  });
+  $('save').disabled=true;
+  $('meter').max=files.length;
+  for(const [index,file] of files.entries()){
+    if(stop())return;
+    $('progress').textContent=(index+1)+' / '+files.length+' · '+file.name;
+    $('meter').value=index;
+    try{
+      if(file.size>150*1024*1024)throw Error('File exceeds 150 MB');
+      if(/\.xml$/i.test(file.name)){
+        const xml=await file.text();
+        if(stop())return;
+        for(const row of rekordbox(xml))rows.push(row);
+      }else rows.push(await recording(file,stop));
+    }catch(e){errors.push(file.name+' — '+(e.message||'Unsupported or damaged audio'))}
+    await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  if(stop())return;
+  result=mergeSongs(data.songs,rows);
+  const ok=result.added+result.changed>0;
+  $('save').disabled=!ok;
+  $('save').textContent='Import';
+  const missing=rows.filter(r=>!r.bpm||!camelot(r.key)).length;
+  $('fields').innerHTML=`<strong>${result.added} new · ${result.changed} updated · ${result.skipped} unchanged</strong>
+    <p>${missing?missing+' with missing tempo or unrecognized key. ':''}Manual corrections and your notes stay in place.</p>
+    ${errors.length?'<div class="issues">'+errors.map(e=>'<p>'+esc(e)+'</p>').join('')+'</div>':''}
+    <div class="records">${rows.map(s=>`<div><span><strong>${esc(s.title)}</strong><small>${esc(s.artist)}</small></span><span>${esc(s.bpm||'—')} BPM<small>${esc(s.bpmSource)}</small></span><span>${esc(s.key||'—')}<small>${esc(s.keySource)}</small></span></div>`).join('')}</div>`;
+}
+$('import').onclick=()=>$('files').click();
+$('files').onchange=e=>{const files=Array.from(e.target.files);e.target.value='';importFiles(files)};
+document.addEventListener('dragover',e=>e.preventDefault());
+document.addEventListener('drop',e=>{e.preventDefault();importFiles(e.dataTransfer.files)});
+function relation(a,b){
+  if(!a||!b)return '';
+  const f=fit(a,b);
+  return `<div class="relation"><strong>${esc(a.title)} → ${esc(b.title)}</strong>
+    <p class="${f.tone}">${f.harmony} · ${f.x||'—'} → ${f.y||'—'}</p>
+    <p class="${f.tempo}">${f.pace} · ${esc(a.bpm||'—')} → ${esc(b.bpm||'—')} BPM</p>
+    <small>Tempo adjustment on the incoming song to match the outgoing song. ½× and 2× indicate alternate beat counts.</small>
+    ${[a,b].map(s=>`<small>${esc(s.title)} · Key ${esc(s.keySource|| (s.key?'Manual':'Key missing'))} · BPM ${esc(s.bpmSource||(s.bpm?'Manual':'BPM missing'))}</small>`).join('')}
+    </div>`;
+}
+$('compare').onclick=()=>{
+  const root=song(data.current);
+  const options=data.songs.filter(s=>s!==root).sort((a,b)=>a.title.localeCompare(b.title));
+  show('Compare songs',`<label>Find a song<input id="find" type="search" placeholder="Title or artist"></label>
+    <select id="match" aria-label="Compare with"></select><div id="result"></div>
+    <small>Key and tempo only. Green indicates a conventional key match or a tempo change within 3%. Check phrasing and vocals by ear.</small>`,()=>$('modal').close());
+  $('save').textContent='Done';$('cancel').hidden=true;
+  function draw(){
+    const other=song($('match').value);
+    $('result').innerHTML=other?(incoming?relation(other,root):relation(root,other)):'No matches';
+  }
+  $('find').oninput=()=>{
+    const matches=options.filter(s=>normalize(s.title+' '+s.artist).includes(normalize($('find').value)));
+    $('match').replaceChildren(...matches.map(s=>new Option([s.title,s.artist].filter(Boolean).join(' · '),s.id)));
+    draw();
+  };
+  $('match').onchange=draw;$('find').oninput();
+};
+
 try{if(bridge)bridge.postMessage('load');else load(localStorage.getItem(key))}catch{failed()}
 </script></html>
