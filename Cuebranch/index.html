@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Cuebranch</title>
+<style>
+:root{color-scheme:dark;--ink:#f1f3ef;--dim:#a0a6a8;--accent:#c0f862;--line:#303336;--panel:#171a1c;--purple:#bdaaff;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace;font:14px -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;background:#0f1113;color:var(--ink)}
+*{box-sizing:border-box}
+body,h1,h2,p{margin:0}
+body{display:grid;height:100vh;grid-template:62px minmax(0,1fr)/min(25vw,300px) minmax(0,1fr)}
+button,input,select,textarea{font:inherit;color:inherit;border:1px solid var(--line);background:#212528;padding:9px 13px;border-radius:7px}
+button{cursor:pointer;font-weight:550;white-space:nowrap}
+button:hover{background:#33373a}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.primary{background:var(--accent);color:#0c1204;border-color:transparent}
+.primary:hover{background:#d6ff93}
+header,.bar,.row,footer,.section{display:flex;align-items:center;gap:10px}
+header{grid-column:1/-1;padding:0 20px;border-bottom:1px solid var(--line);background:#131517}
+header svg{color:var(--accent)}
+h1{font-size:22px;letter-spacing:-.9px;font-weight:680}
+#status{margin-left:auto;color:var(--dim);font-size:12px}
+aside{display:flex;flex-direction:column;padding:18px 10px 10px;background:#141618;border-right:1px solid var(--line);min-width:0}
+#search{margin:0 5px;background:#0e1011;padding:11px 12px;min-width:0}
+.section{justify-content:space-between;margin:23px 11px 11px}
+.section, .labels,.tag{font:600 11px var(--mono);color:var(--dim);text-transform:uppercase;letter-spacing:1.2px}
+#list{overflow:auto;flex:1}
+#list button{display:flex;text-align:left;align-items:center;width:100%;border:0;background:none;padding:13px 11px;gap:10px}
+#list button:hover,#list [aria-current=true]{background:#24282b}
+#list [aria-current=true] strong{color:var(--accent)}
+#list button span{min-width:0;flex:1}
+#list b{color:var(--dim);font:12px var(--mono)}
+strong,small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+small{font-size:13px;color:var(--dim);margin-top:5px;font-weight:400}
+main{display:flex;flex-direction:column;min-width:0}
+.bar{padding:14px 20px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+#current{font-size:16px;letter-spacing:-.25px;flex:1;min-width:64px}
+.group{display:flex;border-radius:7px;background:#202326;padding:3px}
+.group button{border:none;background:none;padding:7px 12px;color:var(--dim);font-size:13px}
+.group [aria-pressed=true]{background:#393e40;color:white;border-radius:5px}
+#map{flex:1;overflow:auto;background:radial-gradient(#25282a .85px,transparent 1px) 0 0/19px 19px;position:relative}
+#tree{position:relative;min-height:100%;display:flex;align-items:center}
+#chart{position:relative;flex:none;width:100%}
+#lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.labels{position:sticky;top:0;z-index:1;background:#101214ed;border-bottom:1px solid #202326;padding:13px 0;display:grid;grid-template-columns:repeat(3,1fr)}
+.labels span{padding-left:8%}
+.labels span:first-child,.tag{color:var(--accent)}
+.node{position:absolute;background:#1c1f22;border:1px solid #373b40;border-radius:10px;overflow:hidden;box-shadow:0 5px 14px #0003}
+.node.root{border-color:var(--accent);background:#1d241a}
+.node:focus-within{outline:2px solid white}
+.node button{border:none;background:transparent;display:block;width:100%;text-align:left;border-radius:0}
+.node button:hover{background:#ffffff09}
+.node .track{padding:16px}
+.node strong{font-size:17px;letter-spacing:-.35px}
+.root strong{font-size:20px}
+.meta{display:flex;align-items:center;gap:10px;margin-top:12px;color:var(--dim);font:12px var(--mono)}
+.meta b{color:var(--purple)}
+.node .note{border-top:1px solid #ffffff14;font-size:12px;font-weight:450;padding:10px 15px;overflow:hidden;text-overflow:ellipsis;color:#d3d7d7}
+.note:before{content:'→';margin-right:8px;color:var(--purple)}
+.root .note:before{content:'＋';color:var(--accent)}
+.root .note{color:var(--accent)}
+.center{display:grid;place-items:center;height:100%;padding:24px;text-align:center}
+.center section{max-width:380px;background:#15181b;padding:35px;border:1px solid var(--line);border-radius:15px}
+.center h2{font-size:26px;letter-spacing:-.8px;margin-top:12px}
+.center p,#list p,.hint{color:var(--dim);line-height:1.55;margin:12px 0 22px}
+#list p{padding:0 12px}
+footer{font-size:12px;color:var(--dim);padding:12px 20px;border-top:1px solid var(--line)}
+#count{margin-left:auto;font:12px var(--mono)}
+dialog{border-radius:14px;border:1px solid #414449;width:min(450px,94vw);background:var(--panel);color:var(--ink);padding:24px}
+dialog::backdrop{background:#000a}
+form{display:grid;gap:16px}
+label{display:grid;gap:7px;color:#c3c8ca;font-size:13px;min-width:0}
+input,select,textarea{width:100%;min-width:0;color:white;font-size:14px}
+textarea{resize:vertical}
+.row>label{flex:1}
+#fields,#newSong{display:grid;gap:15px}
+#error,.danger{color:#ff9e8e}
+#cancel{margin-left:auto}
+body.focus{grid-template-columns:minmax(0,1fr)}
+.focus aside,[hidden]{display:none!important}
+@media(max-width:800px){body{grid-template-columns:190px minmax(0,1fr)}header{padding:0 10px}#status{font-size:10px}.bar{padding:10px}.bar #current{flex-basis:40%}footer span:first-child{display:none}}
+@media(max-width:610px){body{display:flex;flex-direction:column}header{flex:none;height:54px;gap:6px}header svg{width:22px}h1{font-size:17px}header button{font-size:12px;padding:8px}#status{max-width:68px}aside{height:23vh;padding:8px}.section{display:none}#list button{padding:7px 10px}main{flex:1;min-height:0}.bar{gap:6px}.bar #current{flex:1}.bar button{font-size:12px}.group{order:3}.labels{font-size:10px}}
+</style>
+<header><svg width="30" height="32" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 16h23M9 16C18 16 13 5 23 5h5M9 16c9 0 4 11 14 11h5" fill="none" stroke="currentColor" stroke-width="2.6"/><g fill="currentColor"><circle cx="5" cy="16" r="4"/><circle cx="27" cy="5" r="3"/><circle cx="27" cy="16" r="3"/><circle cx="27" cy="27" r="3"/></g></svg><h1>Cuebranch</h1><span id="status" role="status"></span><button id="focus" aria-pressed="false">Hide songs</button><button id="add" class="primary" disabled>＋ Song</button></header>
+<aside><input type="search" id="search" aria-label="Search songs" placeholder="Search songs or artists"><div class="section">Songs <span id="total"></span></div><div id="list"></div></aside>
+<main><div class="bar" id="bar" hidden><button id="back" aria-label="Previous song">←</button><strong id="current"></strong><button id="edit">Edit song</button><div class="group"><button id="out">Mix into</button><button id="in">Mix from</button></div><button id="link" class="primary">＋ Transition</button></div>
+<div id="map"></div><footer hidden id="footer"><span>Select a song to follow its branches. Select a note to edit the transition.</span><span id="count"></span></footer></main>
+<dialog id="modal"><form id="form"><h2 id="heading"></h2><div id="fields"></div><p id="error" role="alert" hidden></p><div class="row"><button id="remove" type="button" class="danger">Delete</button><button id="cancel" type="button">Cancel</button><button id="save" class="primary">Save</button></div></form></dialog>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const esc=v=>String(v??'').replace(/[<>&"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const key='cuebranch.map.v1',bridge=window.webkit?.messageHandlers?.cuebranch;
+const newId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
+const blank=()=>({version:1,songs:[],links:[],current:null});
+let data=blank(),incoming=false,trail=[],submit,remove,pending,ready=false;
+const song=id=>data.songs.find(s=>s.id===id);
+function load(raw){
+  try{
+    const obj=raw===null?blank():JSON.parse(raw);
+    if(obj.version!==1||!Array.isArray(obj.songs)||!Array.isArray(obj.links))throw Error();
+    const ids=new Set(obj.songs.map(s=>s.id));
+    if(ids.size!==obj.songs.length||obj.songs.some(s=>typeof s.title!=='string'||!s.title||typeof s.id!=='string')||
+      obj.links.some(l=>!ids.has(l.from)||!ids.has(l.to)||l.from===l.to))throw Error();
+    data=obj;
+    if(!song(data.current))data.current=data.songs[0]?.id??null;
+    ready=true;
+    $('add').disabled=false;
+    $('status').textContent=bridge?'On this Mac':'This browser';
+    render();
+  }catch{failed()}
+}
+function failed(){
+  ready=false;
+  $('add').disabled=true;
+  $('status').textContent='Read error';
+  $('map').innerHTML='<div class="center">Cannot open the saved map. Editing is disabled to protect your data.</div>';
+}
+function commit(next){
+  if(pending||!ready)return;
+  pending=next;
+  $('save').disabled=$('cancel').disabled=$('remove').disabled=true;
+  const raw=JSON.stringify(next);
+  try{
+    if(bridge)bridge.postMessage({save:raw});
+    else{localStorage.setItem(key,raw);stored(true)}
+  }catch{stored(false)}
+}
+function stored(ok){
+  if(!pending)return;
+  $('save').disabled=$('cancel').disabled=$('remove').disabled=false;
+  if(ok){
+    data=pending;
+    $('modal').close();
+    $('status').textContent='Saved locally';
+    $('search').value='';
+    render();
+  }else warn('Could not save. Check available storage and try again.');
+  pending=null;
+}
+function warn(msg){$('error').hidden=false;$('error').textContent=msg}
+function follow(id,back=false){
+  if(!song(id)||id===data.current)return;
+  if(!back)trail.push(data.current);
+  data.current=id;
+  render();
+}
+function list(){
+  if(!ready)return;
+  $('total').textContent=data.songs.length;
+  const q=$('search').value.trim().toLowerCase();
+  const counts=new Map();
+  for(const l of data.links)counts.set(l.from,1+(counts.get(l.from)||0));
+  const items=data.songs.filter(s=>(s.title+' '+s.artist).toLowerCase().includes(q)).sort((a,b)=>a.title.localeCompare(b.title));
+  $('list').innerHTML=items.map(s=>`<button data-song="${esc(s.id)}" aria-current="${s.id===data.current}"><span><strong>${esc(s.title)}</strong><small>${esc(s.artist)}</small></span><b>${counts.get(s.id)||0} →</b></button>`).join('')||'<p>'+(data.songs.length?'No matching songs.':'Your songs will appear here.')+'</p>';
+}
+function render(){
+  list();
+  trail=trail.filter(id=>song(id)&&id!==data.current);
+  $('back').disabled=!trail.length;
+  $('bar').hidden=$('footer').hidden=!data.current;
+  $('out').setAttribute('aria-pressed',!incoming);
+  $('in').setAttribute('aria-pressed',incoming);
+  const map=$('map');
+  if(!data.current){
+    map.innerHTML='<div class="center"><section><div class="tag">Song map</div><h2>Start with a song</h2><p>Enter a title, then connect it to a song you like to mix into.</p><button class="primary" id="first">Add first song</button></section></div>';
+    $('first').onclick=()=>songForm();
+    return;
+  }
+  $('current').textContent=song(data.current).title;
+  $('count').textContent=data.links.length+' transition'+(data.links.length===1?'':'s');
+  const edges=new Map(), songs=new Map(data.songs.map(s=>[s.id,s]));
+  for(const l of data.links){
+    const id=incoming?l.to:l.from;
+    if(!edges.has(id))edges.set(id,[]);
+    edges.get(id).push(l);
+  }
+  const nodes=[],paths=[];
+  const width=Math.max(840,map.clientWidth),step=width/3,w=Math.min(330,step-62),row=164;
+  const target=l=>incoming?l.from:l.to;
+  const levels=(edges.get(data.current)||[]).reduce((n,l)=>n+(edges.get(target(l))?.length||1),0)>60?1:2;
+  let slot=0;
+  function visit(id,depth,edge){
+    const children=depth<levels?(edges.get(id)||[]):[];
+    const points=children.map(l=>visit(target(l),depth+1,l));
+    const x=step*(depth+.5),y=points.length?(points[0]+points.at(-1))/2:(slot++ + .5)*row;
+    for(const yy of points){
+      const a=x+w/2,b=x+step-w/2,m=(a+b)/2;
+      paths.push(`<path d="M${a} ${y} C${m} ${y} ${m} ${yy} ${b} ${yy}" stroke="${depth?'#9882d4':'#aeda64'}" stroke-width="2" fill="none"/><path d="${incoming?'M'+(a+9)+' '+(y-4)+'l-8 4 8 4':'M'+(b-9)+' '+(yy-4)+'l8 4-8 4'}" fill="${depth?'#bdaaff':'#c0f862'}"/>`);
+    }
+    const s=songs.get(id);
+    nodes.push(`<div class="node ${depth?'':'root'}" style="width:${w}px;left:${x-w/2}px;top:${y}px;transform:translateY(-50%)">
+      <button class="track" data-song="${esc(id)}" title="${esc(s.title)}"><strong>${esc(s.title)}</strong><small>${esc(s.artist)}</small>
+      ${s.bpm||s.key?`<div class="meta">${s.bpm?esc(s.bpm)+' BPM':''}<b>${esc(s.key)}</b></div>`:''}</button>
+      ${edge?`<button class="note" data-link="${esc(edge.id)}" title="${esc(edge.note||'Edit transition')}">${esc(edge.note||'Edit transition')}</button>`:'<button class="note" id="branch">Add transition</button>'}</div>`);
+    return y;
+  }
+  const center=visit(data.current,0);
+  const labels=['Current song',incoming?'Mix from':'Mix into',levels===1?'':incoming?'Before that':'Then'];
+  map.innerHTML=`<div style="width:${width}px"><div class="labels">${labels.map(l=>'<span>'+l+'</span>').join('')}</div>
+    <div id="tree" style="min-height:${map.clientHeight-40}px"><div id="chart" style="height:${slot*row}px"><svg id="lines" aria-hidden="true">${paths.join('')}</svg>${nodes.join('')}
+    ${!paths.length?`<p style="position:absolute;left:38%;top:42%;color:var(--dim)">No ${incoming?'incoming':'outgoing'} transitions yet.</p>`:''}</div></div></div>`;
+  $('branch').onclick=()=>linkForm();
+  map.scrollLeft=0;map.scrollTop=Math.max(0,center-map.clientHeight/2+20);
+}
+function show(title,fields,onSave,onDelete){
+  $('heading').textContent=title;$('fields').innerHTML=fields;
+  $('remove').hidden=!onDelete;$('error').hidden=true;
+  submit=onSave;remove=onDelete;
+  $('modal').showModal();
+  $('fields').querySelector('input,select,textarea')?.focus();
+}
+function songFields(s={}){
+  return `<label>Title<input name="title" required maxlength="140" value="${esc(s.title)}"></label>
+  <label>Artist<input name="artist" maxlength="140" value="${esc(s.artist)}"></label>
+  <div class="row"><label>BPM<input name="bpm" type="number" min="1" max="999" step="any" value="${esc(s.bpm)}"></label>
+  <label>Key<input name="key" maxlength="18" value="${esc(s.key)}"></label></div>`;
+}
+function readSong(f,id=newId()){
+  const item={id,...Object.fromEntries(['title','artist','bpm','key'].map(k=>[k,f.get(k).trim()]))};
+  if(!item.title){warn('Enter a song title.');return}
+  return item;
+}
+function songForm(s){
+  show(s?'Edit song':'Add song',songFields(s),f=>{
+    const item=readSong(f,s?.id);if(!item)return;
+    const songs=s?data.songs.map(other=>other.id===s.id?item:other):[...data.songs,item];
+    commit({...data,songs,current:item.id});
+  },s?()=>{
+    const links=data.links.filter(l=>l.from!==s.id&&l.to!==s.id),songs=data.songs.filter(other=>other.id!==s.id);
+    confirmRemoval('Delete '+s.title+' and its '+(data.links.length-links.length)+' linked transitions?',{...data,songs,links,current:songs[0]?.id??null});
+  }:null);
+}
+function confirmRemoval(msg,next){
+  $('fields').innerHTML='<p>'+esc(msg)+'</p>';
+  $('remove').hidden=true;$('save').textContent='Confirm delete';
+  submit=()=>commit(next);
+}
+function linkForm(link){
+  const root=song(data.current);
+  const label=link?song(link.from).title+' → '+song(link.to).title:incoming?'Mix into '+root.title:'Mix from '+root.title;
+  const choices=data.songs.filter(s=>s!==root).sort((a,b)=>a.title.localeCompare(b.title));
+  const pick=link?'':`<label>${incoming?'Previous song':'Next song'}<select name="other" id="other"><option value="">＋ New song</option>${choices.map(s=>`<option value="${esc(s.id)}">${esc(s.title)}${s.artist?' · '+esc(s.artist):''}</option>`).join('')}</select></label><div id="newSong"></div>`;
+  show(link?'Edit transition':'Add transition',`<strong>${esc(label)}</strong>${pick}<label>Transition note<textarea rows="3" name="note" maxlength="3000" placeholder="Cue, timing or mix technique">${esc(link?.note)}</textarea></label>`,f=>{
+    const note=f.get('note').trim();
+    if(link)return commit({...data,links:data.links.map(l=>l===link?{...l,note}:l)});
+    const existing=f.get('other'),other=existing?song(existing):readSong(f);
+    if(!other)return;
+    const [from,to]=incoming?[other.id,root.id]:[root.id,other.id];
+    if(data.links.some(l=>l.from===from&&l.to===to))return warn('Already connected. Select the note on that branch to edit it.');
+    commit({...data,songs:existing?data.songs:[...data.songs,other],links:[...data.links,{id:newId(),from,to,note}]});
+  },link?()=>confirmRemoval('Remove this transition? Both songs will stay.',{...data,links:data.links.filter(l=>l!==link)}):null);
+  if(!link){
+    $('other').onchange=()=>{$('newSong').innerHTML=$('other').value?'':songFields()};
+    $('other').onchange();
+    if(!choices.length)$('newSong').querySelector('input').focus();
+  }
+}
+$('add').onclick=()=>songForm();
+$('edit').onclick=()=>songForm(song(data.current));
+$('link').onclick=()=>linkForm();
+$('cancel').onclick=()=>$('modal').close();
+$('modal').oncancel=e=>{if(pending)e.preventDefault()};
+$('modal').onclose=()=>{$('save').textContent='Save'};
+$('remove').onclick=()=>remove();
+$('form').onsubmit=e=>{e.preventDefault();submit(new FormData(e.target))};
+$('search').oninput=list;
+$('out').onclick=()=>{incoming=false;render()};
+$('in').onclick=()=>{incoming=true;render()};
+$('back').onclick=()=>follow(trail.pop(),true);
+$('focus').onclick=()=>{
+  const hide=document.body.classList.toggle('focus');
+  $('focus').setAttribute('aria-pressed',hide);
+  $('focus').textContent=hide?'Show songs':'Hide songs';
+  if(ready)render();
+};
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.song)follow(b.dataset.song);
+  if(b.dataset.link)linkForm(data.links.find(l=>l.id===b.dataset.link));
+});
+let timer;
+window.onresize=()=>{clearTimeout(timer);if(ready)timer=setTimeout(render,70)};
+try{if(bridge)bridge.postMessage('load');else load(localStorage.getItem(key))}catch{failed()}
+</script></html>

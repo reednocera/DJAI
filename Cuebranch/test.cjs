@@ -1,0 +1,97 @@
+const {chromium}=require('playwright'),assert=require('node:assert/strict'),path=require('node:path');
+const url='http://127.0.0.1:48601/';
+(async()=>{
+const b=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/chromium'});
+try{
+const p=await b.newPage({viewport:{width:1440,height:840}}), errors=[], net=[];
+p.setDefaultTimeout(3000);
+p.on('pageerror',e=>errors.push(e.message));
+p.on('request',r=>{if(r.url()!==url)net.push(r.url())});
+await p.route(url,r=>r.fulfill({contentType:'text/html',path:path.join(__dirname,'index.html')}));
+await p.goto(url);
+await p.evaluate(()=>localStorage.setItem('djai.library','previous-library'));
+await p.reload();
+await p.waitForSelector('#first');
+assert.equal(await p.locator('#total').innerText(),'0');
+if(process.env.SHOTS)await p.screenshot({path:process.env.SHOTS+'/Start.png'});
+const fill=async(title,artist,bpm,key)=>{
+ for(const [k,v] of Object.entries({title,artist,bpm,key}))await p.fill('[name='+k+']',String(v));
+};
+await p.click('#first');
+await fill('Afterglow','Mira Coast',124,'8A');
+await p.click('#save');
+async function connect(title,artist,bpm,key,note){
+ await p.click('#link');
+ await fill(title,artist,bpm,key);
+ await p.fill('[name=note]',note);
+ await p.click('#save');
+}
+const follow=async title=>p.locator('#list button').filter({hasText:title}).click();
+await connect('Low Tide','Evan Reef',124,'9A','Bring in drums at bar 17');
+await connect('Daybreak','Alva Lane',126,'8B','Cut after the last vocal');
+await connect('Soft Focus','North Parade',122,'8A','Loop the last eight bars');
+await follow('Low Tide');
+await connect('Late Checkout','Vega Field',125,'9B','Swap bass at the chorus');
+await follow('Daybreak');
+await connect('Signal Path','Nori West',127,'8B','Echo out on the break');
+await follow('Soft Focus');
+await connect('First Light','Della Ray',122,'7A','Blend over sixteen bars');
+await follow('Afterglow');
+assert.equal(await p.locator('.node').count(),7);
+await p.mouse.move(0,0);
+if(process.env.SHOTS)await p.screenshot({path:process.env.SHOTS+'/Map.png'});
+await p.locator('#chart .track').filter({hasText:'Daybreak'}).click();
+await p.click('#in');
+assert.equal(await p.locator('.node').count(),2);
+await p.locator('.node:not(.root) .note').click();
+await p.fill('[name=note]','Bass swap');
+await p.click('#save');
+await p.reload();
+await p.click('#in');
+await p.getByText('Bass swap').waitFor();
+await p.click('#link');
+await p.selectOption('#other',{index:1});
+await p.click('#save');
+await p.getByText(/Already connected/).waitFor();
+await p.click('#cancel');
+await p.click('#out');
+await p.click('#link');
+await p.selectOption('#other',{index:1});
+await p.click('#save');
+assert.equal(await p.locator('.node').count(),6);
+await p.click('#focus');
+assert.equal(await p.locator('aside').isVisible(),false);
+await p.click('#focus');
+await p.fill('#search','mira');
+assert.equal(await p.locator('#list button').count(),1);
+await follow('Afterglow');
+await p.click('#edit');
+await p.click('#remove');
+await p.click('#save');
+assert.equal(await p.locator('#total').innerText(),'6');
+assert.equal(await p.locator('#count').innerText(),'3 transitions');
+assert.equal(await p.evaluate(()=>localStorage.getItem('djai.library')),'previous-library');
+console.log('Passed empty start, song and branch creation, directions, notes, reload, duplicate guard, cycles, focus, search, delete, storage isolation.');
+await p.evaluate(()=>localStorage.setItem('cuebranch.map.v1','malformed'));
+await p.reload();await p.getByText('Read error').waitFor();
+assert.ok(await p.isDisabled('#add'));
+await p.addInitScript(()=>{
+  window.webkit={messageHandlers:{cuebranch:{postMessage(v){
+    setTimeout(()=>{if(v==='load')load(sessionStorage.getItem('mock')||null);
+    else if(window.fail)stored(false);
+    else{sessionStorage.setItem('mock',v.save);stored(true)}},10);
+  }}}};
+});
+await p.reload();await p.click('#first');
+await fill('<b>literal</b>','Example',110,'1B');
+await p.evaluate(()=>window.fail=true);
+await p.click('#save');
+await p.getByText(/Could not save/).waitFor();
+await p.evaluate(()=>window.fail=false);
+await p.click('#save');await p.waitForSelector('#chart');
+await p.reload();await p.waitForSelector('#chart');
+assert.equal(await p.locator('#current').innerText(),'<b>literal</b>');
+assert.deepEqual(errors,[]);assert.deepEqual(net,[]);
+console.log('Passed corrupt storage protection, simulated native save failure, retry, restoration, text escaping, no network requests.');
+}finally{await b.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});
