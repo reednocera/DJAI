@@ -1,0 +1,42 @@
+name: Cuebranch release
+on:
+  push:
+    branches: [main]
+    paths: ['Cuebranch/**', '.github/workflows/cuebranch.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cuebranch-release
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - working-directory: Cuebranch
+        run: |
+          npm install --no-save --ignore-scripts playwright@1.56.1
+          CHROME=$(which google-chrome) node test.cjs
+          bash test-update.sh
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: macos-15
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify both architectures
+        working-directory: Cuebranch
+        run: bash build.sh "$((GITHUB_RUN_NUMBER+100))"
+      - name: Publish private release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          build=$((GITHUB_RUN_NUMBER+100))
+          gh release create "cuebranch-$build" Cuebranch/dist/Cuebranch.zip --target "$GITHUB_SHA" --title "Cuebranch 1.1.$build" --notes "Universal Mac build from $GITHUB_SHA. Requires macOS 13 or newer." --latest=false
