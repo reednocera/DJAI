@@ -32,7 +32,8 @@ chmod +x "$dir/Helpers/gh" "$dir/MacOS/Cuebranch"
 codesign --force --sign - "$dir/Helpers/gh"
 codesign --force --sign - "$app"
 codesign --verify --strict --deep "$app"
-lipo -verify_arch arm64 x86_64 "$dir/MacOS/Cuebranch"
+lipo "$dir/MacOS/Cuebranch" -verify_arch arm64 x86_64
+lipo "$dir/Helpers/gh" -verify_arch arm64 x86_64
 "$dir/Helpers/gh" --version
 "$dir/MacOS/Cuebranch" --smoke-test
 ditto -c -k --keepParent "$app" dist/Cuebranch.zip
