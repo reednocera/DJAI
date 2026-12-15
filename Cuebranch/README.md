@@ -10,13 +10,13 @@ GitHub Actions tests each main-branch change under Cuebranch/ or its workflow an
 
 ## Data and use
 
-Songs come from manual entry or the files you explicitly choose. Only your saved transitions appear in the tree. Select a song to follow the next two branches. Use Mix from for incoming links and click a note to edit. The app stores your map in ~/Library/Application Support/Cuebranch/map.json. Updates never upload the map or read another app's database. Back up the file with Cuebranch closed. The optional standalone HTML edition uses separate browser storage.
+Songs come from manual entry or the files you explicitly choose. The master graph shows every song once, including unconnected songs, and all saved transitions. Select a card to highlight incoming links in violet and outgoing links in lime. Click a line or its note to edit that transition. Click a sidebar result to locate a song on a large map. The app stores your map in ~/Library/Application Support/Cuebranch/map.json. Updates never upload the map or read another app's database. Back up the file with Cuebranch closed. The optional standalone HTML edition uses separate browser storage.
 
 ## Arrange the live map
 
-Drag a song from the sidebar onto open space to connect it to the current song at that spot. Drop it on another card to branch from that song. **Mix into** places the dragged song after the target, and **Mix from** places it before the target. The drag label previews the order, key relationship and tempo adjustment. Drag a card’s **+** handle to another card to link songs already on the map. A click on a song follows its branches. Dropping on a last-level song opens that song’s view when necessary to show the new link.
+Drag a song from the sidebar onto open space to connect it to the current song at that spot. Drop it on another card to branch from that song. **After** places the dragged song after the target, and **Before** places it before the target. The drag label previews the order, key relationship and tempo adjustment. Drag a card’s **+** handle to another card to link songs already on the map. Changing the new link direction leaves the graph visible.
 
-Drag a card to move it, or the background to pan. Use the zoom buttons and click the percentage to fit the map. Positions are saved per starting song and direction. **Arrange** returns that view to the automatic layout. Escape cancels an active drag. **Undo drag** reverses the latest map edit before the next edit. The button reads **Undo import** when the edit included a file import.
+Drag a card to move it, or the background to pan. Use the zoom buttons and click the percentage to fit the map. The master layout is shared across all selections. Old per-song arrangements remain stored separately. **Arrange** resets the master layout. Escape cancels an active drag. **Undo drag** reverses the latest map edit before the next edit. The button reads **Undo import** when the edit included a file import.
 
 Drop one audio file on a song to import it and review the exact connection. Uncheck **Connect** to import only. Multiple files and Rekordbox collections go to the library without creating transitions.
 
@@ -30,7 +30,7 @@ The review screen shows values from the selected files. Existing manual correcti
 
 ## Notes and compatibility
 
-Use **Edit song** for song notes and manual BPM or key corrections. Rekordbox comments stay separate. Click a branch note to edit only that transition. **Compare** checks any two songs without creating a connection. **Mix from** reverses the comparison direction. Branch labels refer to the direct parent and child.
+Use **Edit song** for song notes and manual BPM or key corrections. Rekordbox comments stay separate. Click a branch note to edit only that transition. **Compare** checks any two songs without creating a connection. **Before** reverses the comparison direction. Compatibility on adjacent cards refers to the highlighted transition. For two-way links click the individual arrows for each direction.
 
 Camelot codes and major/minor key names are supported. Same key, relative major/minor and adjacent numbers on the same side of the wheel are marked green. Other pairs can still work. Tempo is the incoming deck's percentage change to match the outgoing beat, using the closest of normal, half and double counting. Green is within 3%, amber within 8%, orange beyond 8%. Missing values stay unknown. This is a musical reference, not an assessment of vocals, phrasing or crowd response.
 

@@ -1,8 +1,7 @@
-// The library is shared. Each root and direction has its own arrangement,
-// keyed by edge path so two occurrences of the same song can move separately.
-const cardWidth=250, rowHeight=176, column=344;
+// One position per song across the entire library. Preserve legacy layouts on disk.
+const cardWidth=250, rowHeight=198, column=344;
 let board=null,drag=null,ignoreClick=false,lastMove=null,queuedMove=null;
-const layoutKey=(root=data.current)=> (incoming?'in:':'out:')+root;
+const layoutKey=()=> 'master';
 const limits=(x,min,max)=>Math.max(min,Math.min(max,x));
 const nameOf=t=>[t.title,t.artist].filter(Boolean).join(' · ');
 function disc(track){
@@ -35,7 +34,7 @@ function place(next,root,path,pos){
 // Keep a card reachable even when a drop lands alongside an existing branch.
 function vacant(pos,exclude){
   const others=board.nodes.filter(n=>n!==exclude);
-  const free=p=>!others.some(n=>Math.abs(n.x-p.x)<cardWidth+26&&Math.abs(n.y-p.y)<166);
+  const free=p=>!others.some(n=>Math.abs(n.x-p.x)<cardWidth+26&&Math.abs(n.y-p.y)<190);
   if(free(pos))return pos;
   const options=[];
   for(const n of others){
@@ -46,36 +45,49 @@ function vacant(pos,exclude){
   const distance=p=>Math.hypot(p.x-pos.x,p.y-pos.y);
   return options.sort((a,b)=>distance(a)-distance(b)).find(free)||pos;
 }
-function connector(a,b,depth){
-  if(Math.abs(a.x-b.x)<cardWidth+12){
-    const down=a.y<b.y?1:-1;
-    const ay=a.y+down*a.el.offsetHeight/2,by=b.y-down*b.el.offsetHeight/2,m=(ay+by)/2;
-    const x=incoming?a.x:b.x,y=incoming?ay:by,dy=(incoming?down:-down)*9;
-    const color=depth===1?'#bafa62':'#b5a1ff';
-    return `<path d="M${a.x} ${ay} C${a.x} ${m} ${b.x} ${m} ${b.x} ${by}" fill="none" stroke="${color}" stroke-width="2.1"/><path d="M${x} ${y}l-5 ${dy}h10z" fill="${color}"/>`;
+function connector({a,b,link,reverse}){
+  const color=link.from===data.current?'#c1f85a':link.to===data.current?'#bdaaff':'#78848f';
+  const vertical=Math.abs(a.x-b.x)<cardWidth+12;
+  const sign=(vertical?b.y-a.y:b.x-a.x)>0?1:-1;
+  const offset=reverse?sign*25:0;
+  const pair=(u,v)=>vertical?v+' '+u:u+' '+v;
+  const start=vertical?a.y+sign*a.el.offsetHeight/2:a.x+sign*125;
+  const end=vertical?b.y-sign*b.el.offsetHeight/2:b.x-sign*125;
+  const left=(vertical?a.x:a.y)+offset,right=(vertical?b.x:b.y)+offset;
+  const mid=(start+end)/2;
+  // Route long links through the gutter so intervening cards stay clear.
+  let d;
+  if(Math.abs(end-start)>(vertical?rowHeight:column)){
+    const lane=left-sign*(vertical?150:99);
+    d=`M${pair(start,left)} L${pair(start+sign*18,left)} L${pair(start+sign*18,lane)} L${pair(end-sign*18,lane)} L${pair(end-sign*18,right)} L${pair(end,right)}`;
+  }else{
+    d=`M${pair(start,left)} C${pair(mid,left)} ${pair(mid,right)} ${pair(end,right)}`;
   }
-  const sign=a.x<=b.x?1:-1;
-  const start=a.x+sign*cardWidth/2,end=b.x-sign*cardWidth/2;
-  const bend=Math.max(35,Math.abs(end-start)*.47);
-  const color=depth===1?'#bafa62':'#b5a1ff';
-  const d=`M${start} ${a.y} C${start+sign*bend} ${a.y} ${end-sign*bend} ${b.y} ${end} ${b.y}`;
-  const x=incoming?start:end,y=incoming?a.y:b.y,tip=(incoming?sign:-sign)*10;
-  return `<path d="${d}" stroke="${color}" stroke-width="2.1" fill="none"/><path d="M${x} ${y}l${tip} -5v10z" fill="${color}"/>`;
+  const tip=end-sign*13;
+  return `<g class="wire" data-link="${esc(link.id)}" style="color:${color}"><title>${esc(a.song.title+' → '+b.song.title+' · '+(link.note||'Edit transition'))}</title>
+    <path d="${d}" stroke="transparent" stroke-width="16" fill="none"/>
+    <path d="${d}" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" fill="none"/>
+    <path d="M${pair(tip,right)} L${pair(tip-sign*10,right-6)} L${pair(tip-sign*10,right+6)} Z" fill="currentColor"/></g>`;
 }
 function wires(){
-  $('lines').innerHTML=board.nodes.filter(n=>n.parent).map(n=>connector(n.parent,n,n.depth)).join('');
+  $('lines').innerHTML=board.edges.map(connector).join('');
 }
+$('map').addEventListener('click',e=>{
+  const wire=e.target.closest('.wire');
+  if(wire)linkForm(data.links.find(l=>l.id===wire.dataset.link));
+});
 function nodeHTML(n){
   const s=n.song,l=n.edge,f=l?fit(song(l.from),song(l.to)):null;
   const meta=[s.bpm?s.bpm+' BPM':'',s.key].filter(Boolean);
-  const source=n.depth===0;
-  return `<div class="node ${source?'root':''}" data-index="${n.index}" data-depth="${n.depth}" style="left:${n.x}px;top:${n.y}px">
+  const source=s.id===data.current;
+  const note=edge=>`<button class="note ${edge.to===data.current?'before':'after'}" data-link="${esc(edge.id)}" title="${esc(edge.note||'Edit transition')}">${esc(edge.note||'Edit transition')}</button>`;
+  return `<div class="node ${source?'root':''}" data-index="${n.index}"  style="left:${n.x}px;top:${n.y}px">
     <button class="track" data-song="${esc(s.id)}" title="${esc(nameOf(s))} · Drag to move">
       <div class="identity">${disc(s)}<span><strong>${esc(s.title)}</strong><small>${esc(s.artist||'')}</small></span></div>
       <div class="meta">${esc(meta.join('  ·  '))||'—'}${source?'<b>Current</b>':''}</div>
       ${f?`<div class="fit"><span class="${f.tone}">${f.harmony}</span><span class="${f.tempo}">${f.pace}</span></div>`:''}
     </button>
-    ${l?`<button class="note" data-link="${esc(l.id)}" title="${esc(l.note||'Edit transition')}">${esc(l.note||'Edit transition')}</button>`:'<button class="note" id="branch">Add transition</button>'}
+    ${l?n.related.map(note).join(''):source?'<button class="note" id="branch">Add transition</button>':`<div class="degree">${n.inputs} in · ${n.outputs} out</div>`}
     <button class="socket" aria-label="Connect ${esc(s.title)}" title="Drag to another song to connect, or click to choose a song">+</button>
   </div>`;
 }
@@ -89,7 +101,7 @@ function scaleBoard(zoom,fitAll=false){
   const width=Math.max(...nodes.map(n=>n.x))+(nodes.length===1?column:0)+cardWidth/2+36;
   const height=Math.max(...nodes.map(n=>n.y))+110;
   const ratio=Math.min(map.clientWidth/width,(map.clientHeight-8)/height);
-  board.zoom=limits(fitAll?Math.min(1.15,ratio):zoom,.28,1.8);
+  board.zoom=limits(fitAll?Math.min(1.15,ratio):zoom,Math.min(.28,ratio),1.8);
   const z=board.zoom;
   chart.style.width=Math.max(width,map.clientWidth/z)+'px';
   chart.style.height=Math.max(height,map.clientHeight/z)+'px';
@@ -105,42 +117,80 @@ function zoomAt(factor,cx,cy){
   scaleBoard(old*factor);
   map.scrollLeft=x*board.zoom-cx;map.scrollTop=y*board.zoom-cy;
 }
+
+function arrangeSongs(nodes){
+  const seen=new Set(),loose=[];
+  let top=110,base=0,bottom=110;
+  const columns=Math.max(3,Math.ceil(Math.sqrt(nodes.length*.85)));
+  // Traverse both directions from a source in each connected component.
+  // A shared destination or a loop never creates another copy of a song.
+  const starts=[...nodes].sort((a,b)=>(!b.inputs)-(!a.inputs)||b.outputs-a.outputs);
+  for(const start of starts){
+    if(seen.has(start))continue;
+    if(!start.neighbors.size){loose.push(start);continue}
+    const levels=[[start]];
+    seen.add(start);
+    for(const layer of levels){
+      const next=[];
+      for(const n of layer)for(const other of n.neighbors){
+        if(!seen.has(other)){seen.add(other);next.push(other)}
+      }
+      if(next.length)levels.push(next);
+    }
+    const wrap=columns;
+    if(base+levels.length>columns){top=bottom;base=0}
+    let y=top;
+    for(let i=0;i<levels.length;i+=wrap){
+      const band=levels.slice(i,i+wrap);
+      const rows=Math.max(...band.map(layer=>layer.length));
+      band.forEach((layer,j)=>layer.forEach((n,k)=>{
+        n.x=165+column*(base+i/wrap%2?wrap-1-j:j);
+        n.y=y+rowHeight*(k+(rows-layer.length)/2);
+      }));
+      y+=rows*rowHeight+40;
+    }
+    bottom=Math.max(bottom,y);
+    base+=Math.min(wrap,levels.length);
+  }
+  top=bottom;
+  const cols=columns;
+  loose.forEach((n,i)=>{n.x=165+i%cols*column;n.y=top+Math.floor(i/cols)*rowHeight});
+}
+function locateSong(id){
+  const n=board.byId.get(id),map=$('map');
+  if(board.zoom<.55)scaleBoard(.85);
+  map.scrollLeft=n.x*board.zoom-map.clientWidth/2;
+  map.scrollTop=n.y*board.zoom-map.clientHeight/2;
+}
 function drawBoard(){
   const map=$('map'),key=layoutKey(),layout=data.layouts?.[key]||{};
-  const previous=board?.key===key?board:null;
+  const previous=board;
   const oldX=map.scrollLeft,oldY=map.scrollTop;
-  const edges=new Map(),nodes=[];
-  for(const l of data.links){
-    const id=incoming?l.to:l.from;
-    if(!edges.has(id))edges.set(id,[]);
-    edges.get(id).push(l);
-  }
-  const target=l=>incoming?l.from:l.to;
-  const levels=(edges.get(data.current)||[]).reduce((n,l)=>n+(edges.get(target(l))?.length||1),0)>60?1:2;
-  let slot=0;
-  function visit(id,depth,parent,edge,path){
-    const n={index:nodes.length,song:song(id),depth,parent,edge,path};
-    nodes.push(n);
-    const children=depth<levels?(edges.get(id)||[]).map(l=>visit(target(l),depth+1,n,l,path+'/'+l.id)):[];
-    n.y=children.length?(children[0].y+children.at(-1).y)/2:(slot++)*rowHeight+110;
-    return n;
-  }
-  const root=visit(data.current,0,null,null,'root');
-  const step=limits((map.clientWidth-315)/2,315,410);
-  const z=previous?.zoom||Math.min(1,map.clientWidth/(nodes.length===1?650:315+step*levels));
-  const shift=Math.max(0,(map.clientHeight/z-((slot-1)*rowHeight+220))/2);
+  const nodes=data.songs.map((song,index)=>({song,index,path:song.id,neighbors:new Set(),related:[],inputs:0,outputs:0}));
+  const byId=new Map(nodes.map(n=>[n.song.id,n])),root=byId.get(data.current);
+  const edges=data.links.map(link=>{
+    const a=byId.get(link.from),b=byId.get(link.to);
+    a.neighbors.add(b);b.neighbors.add(a);a.outputs++;b.inputs++;
+    if(a===root){b.edge=link;b.related.push(link)}
+    if(b===root){a.edge??=link;a.related.push(link)}
+    return {a,b,link};
+  });
+  const directions=new Set(edges.map(({a,b})=>a.index+':'+b.index));
+  for(const e of edges)e.reverse=directions.has(e.b.index+':'+e.a.index);
+  arrangeSongs(nodes);
   const placed=[];
   for(const n of nodes){
     const saved=layout[n.path];
-    n.fixed=Number.isFinite(saved?.x)&&Number.isFinite(saved?.y);
-    Object.assign(n,n.fixed?point(saved.x,saved.y):point(165+step*n.depth,n.y+shift));
-    if(n.fixed)placed.push(n);
+    if(Number.isFinite(saved?.x)&&Number.isFinite(saved?.y)){
+      Object.assign(n,point(saved.x,saved.y));placed.push(n);n.fixed=true;
+    }
   }
   for(const n of nodes.filter(n=>!n.fixed)){
-    while(placed.some(p=>Math.abs(p.x-n.x)<cardWidth+22&&Math.abs(p.y-n.y)<164))n.y+=rowHeight;
+    while(placed.some(p=>Math.abs(p.x-n.x)<cardWidth+22&&Math.abs(p.y-n.y)<190))n.y+=rowHeight;
     placed.push(n);
   }
-  board={key,nodes,root,levels,zoom:z};
+  const z=previous?.zoom||1;
+  board={key,nodes,root,edges,byId,zoom:z};
   map.innerHTML=`<div id="tree"><div id="chart"><svg id="lines" aria-hidden="true"></svg>${nodes.map(nodeHTML).join('')}
     ${nodes.length===1?`<button id="landing" style="top:${root.y}px;left:${root.x+column}px"><span>＋</span> Drop a song here<small>${incoming?'Mix from':'Mix into'} · or click to choose</small></button>`:''}
     </div></div>`;
@@ -150,18 +200,14 @@ function drawBoard(){
   $('undoMove').disabled=!lastMove||lastMove.key!==key;
   $('undoMove').textContent=lastMove?.message==='Song connected'?'Undo import':'Undo drag';
   $('arrange').disabled=!Object.keys(layout).length;
-  scaleBoard(z);wires();
-  map.scrollLeft=previous?oldX:0;
-  map.scrollTop=previous?oldY:Math.max(0,root.y*board.zoom-map.clientHeight/2);
-  if(lastMove?.added && lastMove.key===key){
-    const added=nodes.find(n=>n.edge?.id===lastMove.added);
-    if(added){
-      const area=map.getBoundingClientRect(),box=added.el.getBoundingClientRect();
-      if(box.right>area.right+1||box.bottom>area.bottom+1||box.left<area.left-1||box.top<area.top-1){
-        if(nodes.length<14)scaleBoard(1,true);
-        else added.el.scrollIntoView({block:'nearest',inline:'nearest'});
-      }
-    }
+  scaleBoard(z,nodes.length<=14&&(!previous||nodes.length!==previous.nodes.length));wires();
+  if(previous&&previous.nodes.length===nodes.length){
+    map.scrollLeft=oldX;map.scrollTop=oldY;
+  }else if(nodes.length>14)locateSong(data.current);
+  if(lastMove?.added){
+    const added=edges.find(e=>e.link.id===lastMove.added);
+    if(added&&nodes.length<=14)scaleBoard(1,true);
+    else if(added)locateSong((incoming?added.a:added.b).song.id);
     delete lastMove.added;
   }
 }
@@ -185,15 +231,15 @@ function addBranch(n,id,pos){
   saveGraph(withBranch(data,n,edge,pos),'Transition saved');
 }
 function withBranch(base,n,edge,pos){
-  const anchor=n.song.id;
+  const id=edge.from===n.song.id?edge.to:edge.from;
+  const other=board.byId.get(id);
   let next={...base,links:[...base.links,edge]};
-  if(n.depth>=board.levels){
-    trail.push(data.current);next.current=anchor;
-  }else if(pos){
-    const positions={};
-    for(const p of board.nodes)positions[p.path]=point(p.x,p.y);
+  if(pos){
+    const positions=Object.fromEntries(board.nodes.map(p=>[p.path,point(p.x,p.y)]));
     next.layouts={...next.layouts,[board.key]:positions};
-    next=place(next,data.current,n.path+'/'+edge.id,vacant(pos));
+    next=place(next,data.current,id,vacant(pos,other));
+  }else if(!other&&base.layouts?.master){
+    next=place(next,data.current,id,vacant(point(n.x+column,n.y)));
   }
   return next;
 }
@@ -236,7 +282,7 @@ document.addEventListener('pointerdown',e=>{
   if(!ready||!board||pending||e.button!==0||!e.isPrimary||$('modal').open)return;
   const lib=e.target.closest('#list [data-song]'),node=nodeAt(e.target);
   const kind=lib?'library':e.target.closest('.socket')?'wire':e.target.closest('.track')?'move':
-    e.target.closest('#map')&&!e.target.closest('button,.node')?'pan':null;
+    e.target.closest('#map')&&!e.target.closest('button,.node,.wire')?'pan':null;
   if(!kind)return;
   drag={kind,id:lib?.dataset.song,node,pointer:e.pointerId,x:e.clientX,y:e.clientY,el:e.target.closest('button')||$('map'),
     origin:node?{x:node.x,y:node.y}:null,left:$('map').scrollLeft,top:$('map').scrollTop};

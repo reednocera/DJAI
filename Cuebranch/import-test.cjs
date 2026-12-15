@@ -33,6 +33,12 @@ try{
  const songs=()=>p.evaluate(()=>JSON.parse(localStorage.getItem('cuebranch.map.v1')).songs);
  await upload(xml());await p.click('#save');
  assert.equal((await songs()).length,300);
+ assert.equal(await p.locator('.node').count(),300);
+ await p.click('#zoom');
+ assert.ok(await p.evaluate(()=>Math.max(...board.nodes.map(n=>(n.x+125)*board.zoom))<=$('map').clientWidth));
+ await p.locator('#list button').last().click();
+ assert.ok(await p.evaluate(()=>board.zoom>.5));
+ await p.locator('#list [data-song="'+(await songs())[0].id+'"]').click();
  assert.equal((await songs())[1].bpm,'125');
  await p.getByText('Outro is clean',{exact:true}).waitFor();
  await p.click('#edit');
