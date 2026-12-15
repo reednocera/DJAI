@@ -57,6 +57,37 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),path
  await p.check('[name=slot][value="-1"]');
  await p.click('#save');
  assert.equal(await p.evaluate(()=>arrowInk(data.links[2])),'#9ba5b3');
+ // A narrow opening chain followed by several interlinked branches.
+ await p.evaluate(()=>{
+   const titles=['You Are In My System','Gets Like That','(It Goes Like) Nanana','Sexy Bitch','Still Sleepless','Doses & Mimosas','Heads Will Roll','Bulletproof','Shots','Party Rock Anthem','Where Have You Been','The Days','Candi Staton','I Love It','We Found Love','Last Christmas','Gonna Make You Sweat','No Hands','Lady'];
+   const songs=titles.map((title,i)=>({title,id:String(i),artist:'',bpm:130,key:'9A'}));
+   const links=[[0,1],[1,2],[2,3],[2,4],[3,4],[4,3],[3,5],[4,5],[5,6],[5,7],[6,8],[9,6],[6,9],[7,10],[8,11],[12,9],[9,13],[10,14],[11,17],[17,14],[14,17],[15,12],[13,16],[16,18]].map(([a,b],i)=>({from:String(a),to:String(b),id:'end'+i,note:''}));
+   commit({version:1,songs,links,current:'17'});
+ });
+ await p.click('#arrange');
+ await p.evaluate(()=>$('feedback').hidden=true);
+ if(process.env.SHOTS)await p.screenshot({path:process.env.SHOTS+'/Branches.png'});
+ for(const [width,height,hide] of [[1640,980,false],[1280,900,false],[1920,820,true],[1440,900,true]]){
+   await p.setViewportSize({width,height});
+   if(await p.locator('aside').isVisible()===hide)await p.click('#focus');
+   await p.click('#arrange');
+   assert.deepEqual(await inspect(),{collisions:[],misses:[]});
+   const result=await p.evaluate(()=>{
+     const {nodes,edges}=board;
+     const terminal=nodes.slice(11);
+     return {
+       columns:new Set(terminal.map(n=>n.x)).size,
+       stacked:edges.filter(({a,b})=>a.x===b.x&&Math.abs(a.y-b.y)>rowHeight+50).length,
+       detours:[...document.querySelectorAll('.shaft')].filter(path=>path.getAttribute('d').includes('Q')).length,
+       fitted:$('map').scrollWidth<=$('map').clientWidth+1&&$('map').scrollHeight<=$('map').clientHeight+1
+     };
+   });
+   assert.ok(result.columns>=3,JSON.stringify(result));
+   assert.equal(result.stacked,0);
+   assert.equal(result.detours,0);
+   assert.ok(result.fitted);
+ }
+ console.log('Passed branching routes at four window sizes.');
  assert.deepEqual(errors,[]);
  console.log('Passed sidebar, layout, obstacle routing, undo, palette persistence and reset.');
  }finally{await b.close()}

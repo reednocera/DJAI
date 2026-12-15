@@ -829,7 +829,7 @@ function assignPorts(){
   for(const n of board.nodes){n.ports=[[],[],[],[]];n.h=n.el.offsetHeight/2}
   for(const e of board.edges){
     const {a,b}=e,dx=b.x-a.x,dy=b.y-a.y;
-    const horizontal=Math.abs(dx)>=276 && (Math.abs(dy)<190||Math.abs(dx)>Math.abs(dy)*1.22);
+    const horizontal=Math.abs(dx)>=276 && (Math.abs(dx)<=column||Math.abs(dx)>Math.abs(dy)*1.22);
     const side=horizontal?(dx>0?0:2):(dy>0?1:3);
     a.ports[side].push({e,key:'start',rank:horizontal?b.y:b.x});
     b.ports[(side+2)%4].push({e,key:'end',rank:horizontal?a.y:a.x});
@@ -994,13 +994,13 @@ function component(seed){
     const test=layers(s);
     if(test.length>levels.length)levels=test;
   }
-  for(let pass=0;pass<4;pass++){
+  for(let pass=0;pass<5;pass++){
     const order=pass%2?[...levels].reverse():levels;
     let previous=new Map();
     for(const layer of order){
       for(const n of layer){
         const ranks=[...n.neighbors].filter(v=>previous.has(v)).map(v=>previous.get(v));
-        n.rank=ranks.reduce((a,b)=>a+b,0)/(ranks.length||1);
+        n.rank=ranks.length?ranks.reduce((a,b)=>a+b,0)/ranks.length:layer.indexOf(n);
       }
       layer.sort((a,b)=>a.rank-b.rank);
       previous=new Map(layer.map((n,i)=>[n,i]));
@@ -1023,6 +1023,7 @@ function arrangeSongs(nodes,aspect=1.65){
   let best;
   for(let cols=Math.max(2,Math.floor(ideal*.7));cols<=Math.ceil(ideal*1.8)+1;cols++){
     const positions=[],floor=Array(cols).fill(0);
+    let turnCost=0,folds=0;
     for(const levels of groups){
       const span=Math.min(cols,levels.length);
       let left=0,top=Infinity;
@@ -1031,19 +1032,48 @@ function arrangeSongs(nodes,aspect=1.65){
         if(y<top){top=y;left=i}
       }
       let y=top;
-      for(let j=0;j<levels.length;j+=cols){
-        const band=levels.slice(j,j+cols),rows=Math.max(...band.map(l=>l.length));
+      // Prefer a turn through a single song. Give that song its own
+      // column between the runs so the branches never stack at the bend.
+      let j=0,reverse=false,inset=0;
+      while(j<levels.length){
+        const capacity=cols-inset;
+        let end=Math.min(j+capacity,levels.length);
+        let pivot=false;
+        if(end<levels.length){
+          folds++;
+          let cost=Infinity,endCandidate=end;
+          for(let cut=end;cut>=Math.max(j+2,end-3);cut--){
+            const before=levels[cut-1].length,after=levels[cut].length;
+            const canTurn=before===1&&after>1&&cols>=3;
+            const congestion=canTurn?0:(before+after-2)*200;
+            const penalty=congestion+35*(end-cut);
+            if(penalty<cost){cost=penalty;pivot=canTurn;endCandidate=cut}
+          }
+          turnCost+=cost;
+          end=endCandidate;
+        }
+        const band=levels.slice(j,end-(pivot?1:0));
+        const rows=Math.max(...band.map(l=>l.length));
+        const start=pivot?cols-band.length-1:inset;
         band.forEach((layer,k)=>layer.forEach((n,r)=>{
-          const x=left+(j/cols%2?cols-1-k:k);
+          const x=left+(reverse?cols-1-start-k:start+k);
           positions.push({n,x:165+column*x,y:120+y+rowHeight*(r+(rows-layer.length)/2)});
         }));
-        y+=rows*rowHeight+28;
+        y+=rows*rowHeight+40;
+        if(pivot){
+          const x=left+(reverse?0:cols-1);
+          const nextRows=Math.max(...levels.slice(end,end+cols-1).map(l=>l.length));
+          const center=y-rowHeight/2-20+(nextRows-rows)*rowHeight/4;
+          positions.push({n:levels[end-1][0],x:165+column*x,y:120+center});
+        }
+        reverse=!reverse;
+        inset=pivot?1:0;
+        j=end;
       }
       floor.fill(y+36,left,left+span);
     }
     const width=Math.max(...positions.map(p=>p.x))+165,height=Math.max(...positions.map(p=>p.y))+120;
-    const folds=groups.reduce((n,g)=>n+Math.floor((g.length-1)/cols),0);
-    const score=Math.max(width/aspect,height)+.08*(width/aspect+height)+folds*65;
+    const score=Math.max(width/aspect,height)+.08*(width/aspect+height)+folds*65+turnCost;
     if(!best||score<best.score)best={score,positions};
   }
   for(const {n,x,y} of best.positions)Object.assign(n,{x,y});
