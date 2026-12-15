@@ -1,0 +1,77 @@
+const {chromium}=require('playwright'),assert=require('node:assert/strict'),path=require('node:path');
+const url='http://127.0.0.1:48608/';
+(async()=>{
+const b=await chromium.launch({executablePath:process.env.CHROME||'/usr/bin/chromium'});
+try {
+  const p=await b.newPage({viewport:{width:1440,height:840}});
+  const errors=[];
+  p.on('pageerror',e=>{errors.push(e.message);console.log(e.message)});
+  p.setDefaultTimeout(4000);
+  await p.route(url,r=>r.fulfill({contentType:'text/html',path:path.join(__dirname,'index.html')}));
+  await p.goto(url);
+  await p.evaluate(()=>{
+    const songs=['Echo','Blue','Green','Gold','Violet'].map((title,i)=>({title,id:String(i),artist:'DJ',key:'9A',bpm:'123'}));
+    localStorage.setItem('cuebranch.map.v1',JSON.stringify({version:1,songs,links:[],current:'0'}));
+  });
+  await p.reload();
+  const state=()=>p.evaluate(()=>JSON.parse(localStorage.getItem('cuebranch.map.v1')));
+  const lib=i=>p.locator('#list [data-song="'+i+'"]');
+  const card=i=>p.locator('.track[data-song="'+i+'"]');
+  const xy=async el=>{const r=await el.boundingBox();return [r.x+r.width/2,r.y+r.height/2]};
+  const drag=async(el,pt,escape=false)=>{
+    await p.mouse.move(...await xy(el));await p.mouse.down();
+    await p.mouse.move(...pt,{steps:16});
+    if(escape)await p.keyboard.press('Escape');
+    await p.mouse.up();
+  };
+  await drag(lib(1),[870,320]);
+  assert.equal((await state()).links.length,1);
+  assert.equal((await state()).current,'0');
+  await drag(lib(2),await xy(card(1)));
+  assert.deepEqual((await state()).links.map(l=>[l.from,l.to]),[['0','1'],['1','2']]);
+  await drag(lib(2),await xy(card(1)));
+  await drag(lib(0),await xy(card(0)));
+  assert.equal((await state()).links.length,2);
+  await drag(lib(3),[800,590],true);
+  assert.equal((await state()).links.length,2);
+  await drag(lib(3),[800,590]);
+  const before=await xy(card(3));
+  await drag(card(3),[930,560]);
+  const after=await xy(card(3));
+  assert.ok(after[0]>before[0]+100);
+  await p.reload();
+  assert.deepEqual(await xy(card(3)),after);
+  await drag(card(3),[790,570],true);
+  assert.deepEqual(await xy(card(3)),after);
+  await drag(card(3),[820,520]);
+  await p.click('#undoMove');
+  assert.deepEqual(await xy(card(3)),after);
+  await drag(p.locator('.node:has([data-song="3"]) .socket'),await xy(card(2)));
+  assert.equal((await state()).links.at(-1).from,'3');
+  assert.equal((await state()).links.at(-1).to,'2');
+  await p.click('#arrange');await p.click('#zoomOut');await p.click('#zoom');
+  await p.click('#in');
+  await drag(lib(4),await xy(card(0)));
+  assert.deepEqual((await state()).links.slice(-1).map(l=>[l.from,l.to]),[['4','0']]);
+  await p.click('#out');
+  const file=await p.evaluateHandle(()=>{
+    const dt=new DataTransfer(),buf=new ArrayBuffer(44+22050);
+    const v=new DataView(buf);
+    const str=(a,t)=>new Uint8Array(buf,a,t.length).set(new TextEncoder().encode(t));
+    str(0,'RIFF');str(8,'WAVEfmt ');str(36,'data');
+    for(const [i,j] of [[4,buf.byteLength-8],[16,16],[24,11025],[28,22050],[40,22050]])v.setUint32(i,j,true);
+    for(const [i,j] of [[20,1],[22,1],[32,2],[34,16]])v.setUint16(i,j,true);
+    dt.items.add(new File([buf],'Drop.wav',{type:'audio/wav'}));
+    return dt;
+  });
+  await card(1).dispatchEvent('drop',{dataTransfer:file});
+  await p.waitForSelector('#alsoLink');
+  await p.click('#save');
+  const final=await state();
+  assert.equal(final.songs.length,6);
+  assert.equal(final.links.at(-1).from,'1');
+  assert.equal(final.links.at(-1).to,final.songs.at(-1).id);
+  assert.deepEqual(errors,[]);
+  console.log('Passed library drag, branch, duplicate, self, escape, move, restore, undo, connector, zoom, reverse and audio drop.');
+}finally{await b.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});

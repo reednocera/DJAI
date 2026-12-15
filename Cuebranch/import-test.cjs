@@ -48,7 +48,8 @@ try{
  await p.click('#cancel');
  const s=(await songs())[0];
  assert.equal(s.bpm,'126');assert.equal(s.bpmSource,'Manual');assert.equal(s.notes,'Last drop at 2:32');
- assert.equal(await p.locator('.node .note').last().innerText(),'Add transition');
+ assert.equal(await p.locator('.node.root .note').innerText(),'Add transition');
+ assert.equal(await p.locator('.node:not(.root) .note').innerText(),'Swap after 16');
  await p.click('#compare');await p.fill('#find','ivo');
  await p.locator('#result').getByText(/\+0.80%/).waitFor();
  if(process.env.SHOTS)await p.screenshot({path:process.env.SHOTS+'/Compare.png'});

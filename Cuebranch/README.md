@@ -12,6 +12,14 @@ GitHub Actions tests each main-branch change under Cuebranch/ or its workflow an
 
 Songs come from manual entry or the files you explicitly choose. Only your saved transitions appear in the tree. Select a song to follow the next two branches. Use Mix from for incoming links and click a note to edit. The app stores your map in ~/Library/Application Support/Cuebranch/map.json. Updates never upload the map or read another app's database. Back up the file with Cuebranch closed. The optional standalone HTML edition uses separate browser storage.
 
+## Arrange the live map
+
+Drag a song from the sidebar onto open space to connect it to the current song at that spot. Drop it on another card to branch from that song. **Mix into** places the dragged song after the target, and **Mix from** places it before the target. The drag label previews the order, key relationship and tempo adjustment. Drag a card’s **+** handle to another card to link songs already on the map. A click on a song follows its branches. Dropping on a last-level song opens that song’s view when necessary to show the new link.
+
+Drag a card to move it, or the background to pan. Use the zoom buttons and click the percentage to fit the map. Positions are saved per starting song and direction. **Arrange** returns that view to the automatic layout. Escape cancels an active drag. **Undo drag** reverses the latest map edit before the next edit. The button reads **Undo import** when the edit included a file import.
+
+Drop one audio file on a song to import it and review the exact connection. Uncheck **Connect** to import only. Multiple files and Rekordbox collections go to the library without creating transitions.
+
 ## Import songs
 
 For a collection already analyzed in Rekordbox, use its **Export Collection in xml format** command, then **Import** in Cuebranch and select the XML. Use a fresh collection export after editing tags. The XML reader imports titles, artists, average BPM, Tonality and Comments. It uses the first tempo marker if the average is unavailable, and flags changes over 0.5 BPM. It ignores playlist references and never opens the recording paths in the XML. There is no live connection to a Rekordbox database.
@@ -30,4 +38,4 @@ Local analysis uses up to three 30-second sections, spectral onset autocorrelati
 
 ## Development
 
-Edit template.html, music.js and import.js, then run python3 assemble.py to refresh the offline index.html. Run node import-test.cjs and node test.cjs with Playwright and CHROME set to a Chromium executable. Run bash test-update.sh for isolated deployment fixtures on Linux. On a Mac with Xcode Command Line Tools, bash build.sh 2 builds and checks a local app and produces dist/Cuebranch.zip. Release builds get their number from GitHub Actions. See ../.github/workflows/cuebranch.yml.
+Edit template.html, canvas.js, music.js and import.js, then run python3 assemble.py to refresh the offline index.html. Run node canvas-test.cjs, node import-test.cjs and node test.cjs with Playwright and CHROME set to a Chromium executable. Run bash test-update.sh for isolated deployment fixtures on Linux. On a Mac with Xcode Command Line Tools, bash build.sh 2 builds and checks a local app and produces dist/Cuebranch.zip. Release builds get their number from GitHub Actions. See ../.github/workflows/cuebranch.yml.

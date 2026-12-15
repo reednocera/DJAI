@@ -65,7 +65,7 @@ async function recording(file,stop){
 function mergeSongs(original,rows){
   const songs=original.map(s=>({...s}));
   const changed=new Set(),added=new Set();
-  let skipped=0;
+  let skipped=0,record=null;
   for(const row of rows){
     let s=songs.find(t=>row.hash&&t.hash===row.hash||row.location&&t.location===row.location);
     if(!s&&row.rbID&&!row.location)s=songs.find(t=>!t.location&&t.rbID===row.rbID&&normalize(t.title)===normalize(row.title));
@@ -76,8 +76,9 @@ function mergeSongs(original,rows){
     }
     if(!s){
       s={...row,id:newId(),notes:''};
-      songs.push(s);added.add(s.id);continue;
+      record=s;songs.push(s);added.add(s.id);continue;
     }
+    record=s;
     const before=JSON.stringify(s);
     for(const field of ['hash','location','rbID','file'])if(row[field])s[field]=row[field];
     if(row.comment)s.comment=row.comment;
@@ -92,18 +93,21 @@ function mergeSongs(original,rows){
     if(before===JSON.stringify(s))skipped++;
     else if(!added.has(s.id))changed.add(s.id);
   }
-  return {songs,added:added.size,changed:changed.size,skipped};
+  return {songs,added:added.size,changed:changed.size,skipped,record};
 }
 let task=null;
-async function importFiles(selected){
+async function importFiles(selected,drop=null){
   const files=Array.from(selected);
   if(!ready||pending||!files.length||$('modal').open)return;
   const job={};task=job;
   const stop=()=>task!==job;
   const rows=[],errors=[];
-  let result;
+  let result,link;
   show('Import songs','<p id="progress" role="status"></p><progress id="meter"></progress>',()=>{
-    if(result)commit({...data,songs:result.songs,current:data.current||result.songs[0]?.id});
+    if(!result)return;
+    const next={...data,songs:result.songs,current:data.current||result.songs[0]?.id};
+    if(link&&$('alsoLink').checked)saveGraph(withBranch(next,drop.node,link,drop.point),'Song connected');
+    else commit(next);
   });
   $('save').disabled=true;
   $('meter').max=files.length;
@@ -124,18 +128,40 @@ async function importFiles(selected){
   if(stop())return;
   result=mergeSongs(data.songs,rows);
   const ok=result.added+result.changed>0;
-  $('save').disabled=!ok;
+  if(drop&&files.length===1&&result.record&& !/\.xml$/i.test(files[0].name)){
+    const pair=pairFor(drop.node.song.id,result.record.id);
+    if(pair.from!==pair.to&&!data.links.some(l=>l.from===pair.from&&l.to===pair.to)){
+      link={id:newId(),...pair,note:''};
+    }
+  }
+  $('save').disabled=!ok&&!link;
   $('save').textContent='Import';
   const missing=rows.filter(r=>!r.bpm||!camelot(r.key)).length;
   $('fields').innerHTML=`<strong>${result.added} new · ${result.changed} updated · ${result.skipped} unchanged</strong>
+    ${link?`<label class="row"><input id="alsoLink" type="checkbox" checked style="width:auto">Connect ${esc(result.songs.find(s=>s.id===link.from).title)} → ${esc(result.songs.find(s=>s.id===link.to).title)}</label>`:''}
     <p>${missing?missing+' with missing tempo or unrecognized key. ':''}Manual corrections and your notes stay in place.</p>
     ${errors.length?'<div class="issues">'+errors.map(e=>'<p>'+esc(e)+'</p>').join('')+'</div>':''}
     <div class="records">${rows.map(s=>`<div><span><strong>${esc(s.title)}</strong><small>${esc(s.artist)}</small></span><span>${esc(s.bpm||'—')} BPM<small>${esc(s.bpmSource)}</small></span><span>${esc(s.key||'—')}<small>${esc(s.keySource)}</small></span></div>`).join('')}</div>`;
 }
 $('import').onclick=()=>$('files').click();
 $('files').onchange=e=>{const files=Array.from(e.target.files);e.target.value='';importFiles(files)};
-document.addEventListener('dragover',e=>e.preventDefault());
-document.addEventListener('drop',e=>{e.preventDefault();importFiles(e.dataTransfer.files)});
+let dropTimer;
+document.addEventListener('dragover',e=>{
+  e.preventDefault();
+  if(!Array.from(e.dataTransfer.types).includes('Files')||$('modal').open)return;
+  e.dataTransfer.dropEffect='copy';
+  const n=nodeAt(e.target);
+  $('map').classList.add('dropping');
+  mark(n,e,n?'Import at '+n.song.title:'Drop audio or Rekordbox XML');
+  clearTimeout(dropTimer);dropTimer=setTimeout(clearMarks,450);
+});
+document.addEventListener('drop',e=>{
+  e.preventDefault();
+  clearMarks();clearTimeout(dropTimer);
+  const n=nodeAt(e.target);
+  const drop=board&&e.target.closest('#map')?{node:n||board.root,point:n?null:canvasPoint(e)}:null;
+  importFiles(e.dataTransfer.files,drop);
+});
 function relation(a,b){
   if(!a||!b)return '';
   const f=fit(a,b);

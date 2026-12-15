@@ -101,11 +101,51 @@ body.focus{grid-template-columns:minmax(0,1fr)}
 .source{font-size:11px;color:var(--dim)}
 #list small:last-child{font:11px var(--mono)}
 @media(max-width:610px){header{flex-wrap:wrap;height:auto;padding:8px}#status{display:none}#focus{margin-left:auto}.bar #current{flex-basis:45%}.records>div{grid-template-columns:1fr 1fr}.records>div span:first-child{grid-column:span 2}}
+
+#map{background:radial-gradient(#2d3032 1px,transparent 1px) 0 0/21px 21px,#0e1012;cursor:grab;overscroll-behavior:contain}
+#tree{display:block;min-height:0;overflow:clip}
+#chart{transform-origin:0 0;position:absolute;left:0;top:0}
+#tree,#chart{touch-action:none}
+#list button,.node .track,#landing{cursor:grab;user-select:none;-webkit-user-select:none}
+body.dragging,body.dragging *{cursor:grabbing!important;user-select:none!important;-webkit-user-select:none!important}
+.disc{width:32px;height:32px;display:block;flex:none;border-radius:50%;border:1px solid #44464a;background:radial-gradient(circle,#111 0 6%,hsl(var(--hue) 66% 70%) 7% 37%,#121315 38% 48%,transparent 49%),repeating-radial-gradient(#171819 0 2px,#38393a 2px 3px);box-shadow:0 1px 3px #0006}
+#list button{touch-action:pan-y;border-bottom:1px solid #222629;border-radius:4px}
+#list button:hover{box-shadow:inset 2px 0 var(--purple)}
+#list button[aria-current=true]{box-shadow:inset 2px 0 var(--accent)}
+.node{position:absolute;width:250px;transform:translate(-50%,-50%);overflow:visible;background:#1b1e21;border:1px solid #44474b;border-radius:12px;box-shadow:0 5px 15px #0005}
+.node.root{background:#1d241a;box-shadow:0 0 0 4px #bafa620c}
+.node .track{border-radius:11px 11px 0 0;padding:15px 17px 12px}
+.identity{display:flex;gap:11px;align-items:center}
+.identity>span{min-width:0;flex:1}
+.identity .disc{width:39px;height:39px}
+.node strong{font-size:16px}
+.node .meta{margin-top:11px;font-size:12px;color:#cfd1d0;white-space:pre}
+.meta b{margin-left:auto;color:var(--accent);font-size:10px;letter-spacing:1px;text-transform:uppercase}
+.node .fit{justify-content:space-between;font-size:12px;line-height:16px;margin-top:7px}
+.node .note{border-radius:0 0 11px 11px;cursor:pointer}
+.node .socket{position:absolute;top:50%;right:-12px;transform:translateY(-50%);width:24px;height:24px;border-radius:50%;padding:0;text-align:center;font:18px/20px var(--mono);color:var(--purple);border:1px solid #78649c;background:#282435;cursor:crosshair}
+.root .socket{color:var(--accent);border-color:#9dcf52;background:#202c17}
+.node .socket:hover{background:#484050;color:white}
+.node.moving,.node.receiving{box-shadow:0 0 0 4px #c1f85a38,0 8px 22px #0008;border-color:var(--accent);z-index:2}
+#landing{position:absolute;transform:translate(-50%,-50%);width:244px;border:1px dashed #60666a;color:var(--ink);background:#15181ade;padding:24px;border-radius:12px;cursor:pointer}
+#landing:hover{border-color:var(--accent)}
+#landing span{display:block;font-size:26px;color:var(--accent);margin-bottom:8px}
+#guide{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:4}
+#dragLabel,#feedback{position:fixed;z-index:5;pointer-events:none;background:#c0f862;color:#151815;padding:10px 14px;border-radius:7px;max-width:65vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 20px #0008;font-weight:600}
+#feedback{bottom:68px;left:50%;transform:translateX(-50%)}
+#map.dropping{box-shadow:inset 0 0 0 3px var(--accent)}
+footer button{font-size:12px;padding:7px 9px}
+.zoom{gap:2px}
+.zoom button{font:13px var(--mono)}
+#zoom{min-width:58px}
+@media(max-width:1220px){footer .tip{display:none}}
+@media(max-width:610px){footer{padding:8px;gap:5px}footer #count{display:none}}
 </style>
 <header><svg width="30" height="32" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 16h23M9 16C18 16 13 5 23 5h5M9 16c9 0 4 11 14 11h5" fill="none" stroke="currentColor" stroke-width="2.6"/><g fill="currentColor"><circle cx="5" cy="16" r="4"/><circle cx="27" cy="5" r="3"/><circle cx="27" cy="16" r="3"/><circle cx="27" cy="27" r="3"/></g></svg><h1>Cuebranch</h1><span id="status" role="status"></span><button id="focus" aria-pressed="false">Hide songs</button><input type="file" id="files" multiple accept=".xml,.wav,.mp3,.flac,.aac,.m4a,.aif,.aiff,.ogg,audio/*"><button id="import" disabled title="Rekordbox XML or local audio files">Import</button><button id="add" class="primary" disabled>＋ Song</button></header>
-<aside><input type="search" id="search" aria-label="Search songs" placeholder="Search songs or artists"><div class="section">Songs <span id="total"></span></div><div id="list"></div></aside>
+<aside><input type="search" id="search" aria-label="Search songs" placeholder="Search songs or artists"><div class="section">Drag songs <span id="total"></span></div><div id="list"></div></aside>
 <main><div class="bar" id="bar" hidden><button id="back" aria-label="Previous song">←</button><strong id="current"></strong><button id="compare">Compare</button><button id="edit">Edit song</button><div class="group"><button id="out">Mix into</button><button id="in">Mix from</button></div><button id="link" class="primary">＋ Transition</button></div>
-<div id="songNotes" hidden></div><div id="map"></div><footer hidden id="footer"><span>Select a song to follow its branches. Select a note to edit the transition.</span><span id="count"></span></footer></main>
+<div id="songNotes" hidden></div><div id="map"></div>
+<svg id="guide" aria-hidden="true"></svg><div id="dragLabel" hidden></div><div id="feedback" role="status" hidden></div><footer hidden id="footer"><div class="row zoom"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoom" title="Fit map">100%</button><button id="zoomIn" aria-label="Zoom in">+</button></div><button id="arrange">Arrange</button><button id="undoMove">Undo drag</button><span class="tip">Drag from Songs to branch · Move cards to arrange · Drag + to link</span><span id="count"></span></footer></main>
 <dialog id="modal"><form id="form"><h2 id="heading"></h2><div id="fields"></div><p id="error" role="alert" hidden></p><div class="row"><button id="remove" type="button" class="danger">Delete</button><button id="cancel" type="button">Cancel</button><button id="save" class="primary">Save</button></div></form></dialog>
 <script>
 'use strict';
@@ -150,18 +190,21 @@ function commit(next){
 function stored(ok){
   if(!pending)return;
   $('save').disabled=$('cancel').disabled=$('remove').disabled=false;
+  const graphChange=queuedMove;
+  graphSaved(ok);
   if(ok){
     data=pending;
     $('modal').close();
     $('status').textContent='Saved locally';
-    $('search').value='';
+    if(!graphChange)$('search').value='';
+    if(graphChange)graphNotice(graphChange.message);
     render();
   }else warn('Could not save. Check available storage and try again.');
   pending=null;
 }
 function warn(msg){$('error').hidden=false;$('error').textContent=msg}
 function follow(id,back=false){
-  if(!song(id)||id===data.current)return;
+  if(pending||!song(id)||id===data.current)return;
   if(!back)trail.push(data.current);
   data.current=id;
   render();
@@ -173,7 +216,7 @@ function list(){
   const counts=new Map();
   for(const l of data.links)counts.set(l.from,1+(counts.get(l.from)||0));
   const items=data.songs.filter(s=>(s.title+' '+s.artist).toLowerCase().includes(q)).sort((a,b)=>a.title.localeCompare(b.title));
-  $('list').innerHTML=items.map(s=>`<button data-song="${esc(s.id)}" aria-current="${s.id===data.current}"><span><strong>${esc(s.title)}</strong><small>${esc(s.artist)}</small><small>${esc([s.bpm?s.bpm+' BPM':'',s.key].filter(Boolean).join(' · '))}</small></span><b>${counts.get(s.id)||0} →</b></button>`).join('')||'<p>'+(data.songs.length?'No matching songs.':'Your songs will appear here.')+'</p>';
+  $('list').innerHTML=items.map(s=>`<button data-song="${esc(s.id)}" aria-current="${s.id===data.current}" title="Drag onto the map">${disc(s)}<span><strong>${esc(s.title)}</strong><small>${esc(s.artist)}</small><small>${esc([s.bpm?s.bpm+' BPM':'',s.key].filter(Boolean).join(' · '))}</small></span><b>${counts.get(s.id)||0} →</b></button>`).join('')||'<p>'+(data.songs.length?'No matching songs.':'Your songs will appear here.')+'</p>';
 }
 function render(){
   list();
@@ -188,47 +231,14 @@ function render(){
   $('in').setAttribute('aria-pressed',incoming);
   const map=$('map');
   if(!data.current){
+    board=null;
     map.innerHTML='<div class="center"><section><div class="tag">Song map</div><h2>Start with a song</h2><p>Import a Rekordbox collection XML or drop audio files here to analyze BPM and key locally. You can also enter a song by hand.</p><button class="primary" id="first">Add first song</button> <button id="firstImport">Import files</button></section></div>';
     $('first').onclick=()=>songForm();$('firstImport').onclick=()=>$('files').click();
     return;
   }
   $('current').textContent=song(data.current).title;
   $('count').textContent=data.links.length+' transition'+(data.links.length===1?'':'s');
-  const edges=new Map(), songs=new Map(data.songs.map(s=>[s.id,s]));
-  for(const l of data.links){
-    const id=incoming?l.to:l.from;
-    if(!edges.has(id))edges.set(id,[]);
-    edges.get(id).push(l);
-  }
-  const nodes=[],paths=[];
-  const width=Math.max(840,map.clientWidth),step=width/3,w=Math.min(330,step-62),row=190;
-  const target=l=>incoming?l.from:l.to;
-  const levels=(edges.get(data.current)||[]).reduce((n,l)=>n+(edges.get(target(l))?.length||1),0)>60?1:2;
-  let slot=0;
-  function visit(id,depth,edge){
-    const children=depth<levels?(edges.get(id)||[]):[];
-    const points=children.map(l=>visit(target(l),depth+1,l));
-    const x=step*(depth+.5),y=points.length?(points[0]+points.at(-1))/2:(slot++ + .5)*row;
-    for(const yy of points){
-      const a=x+w/2,b=x+step-w/2,m=(a+b)/2;
-      paths.push(`<path d="M${a} ${y} C${m} ${y} ${m} ${yy} ${b} ${yy}" stroke="${depth?'#9882d4':'#aeda64'}" stroke-width="2" fill="none"/><path d="${incoming?'M'+(a+9)+' '+(y-4)+'l-8 4 8 4':'M'+(b-9)+' '+(yy-4)+'l8 4-8 4'}" fill="${depth?'#bdaaff':'#c0f862'}"/>`);
-    }
-    const s=songs.get(id);
-    const pair=edge?fit(songs.get(edge.from),songs.get(edge.to)):null;
-    nodes.push(`<div class="node ${depth?'':'root'}" style="width:${w}px;left:${x-w/2}px;top:${y}px;transform:translateY(-50%)">
-      <button class="track" data-song="${esc(id)}" title="${esc(s.title)}"><strong>${esc(s.title)}</strong><small>${esc(s.artist)}</small>
-      ${s.bpm||s.key?`<div class="meta">${s.bpm?esc(s.bpm)+' BPM':''}<b>${esc(s.key)}</b></div>`:''}
-      ${pair?`<div class="fit"><span class="${pair.tone}">${pair.harmony}</span><span class="${pair.tempo}">${pair.pace}</span></div>`:''}</button>
-      ${edge?`<button class="note" data-link="${esc(edge.id)}" title="${esc(edge.note||'Edit transition')}">${esc(edge.note||'Edit transition')}</button>`:'<button class="note" id="branch">Add transition</button>'}</div>`);
-    return y;
-  }
-  const center=visit(data.current,0);
-  const labels=['Current song',incoming?'Mix from':'Mix into',levels===1?'':incoming?'Before that':'Then'];
-  map.innerHTML=`<div style="width:${width}px"><div class="labels">${labels.map(l=>'<span>'+l+'</span>').join('')}</div>
-    <div id="tree" style="min-height:${map.clientHeight-40}px"><div id="chart" style="height:${slot*row}px"><svg id="lines" aria-hidden="true">${paths.join('')}</svg>${nodes.join('')}
-    ${!paths.length?`<p style="position:absolute;left:38%;top:42%;color:var(--dim)">No ${incoming?'incoming':'outgoing'} transitions yet.</p>`:''}</div></div></div>`;
-  $('branch').onclick=()=>linkForm();
-  map.scrollLeft=0;map.scrollTop=Math.max(0,center-map.clientHeight/2+20);
+  drawBoard();
 }
 function show(title,fields,onSave,onDelete){
   $('save').disabled=false;$('cancel').hidden=false;$('save').textContent='Save';
@@ -583,7 +593,7 @@ async function recording(file,stop){
 function mergeSongs(original,rows){
   const songs=original.map(s=>({...s}));
   const changed=new Set(),added=new Set();
-  let skipped=0;
+  let skipped=0,record=null;
   for(const row of rows){
     let s=songs.find(t=>row.hash&&t.hash===row.hash||row.location&&t.location===row.location);
     if(!s&&row.rbID&&!row.location)s=songs.find(t=>!t.location&&t.rbID===row.rbID&&normalize(t.title)===normalize(row.title));
@@ -594,8 +604,9 @@ function mergeSongs(original,rows){
     }
     if(!s){
       s={...row,id:newId(),notes:''};
-      songs.push(s);added.add(s.id);continue;
+      record=s;songs.push(s);added.add(s.id);continue;
     }
+    record=s;
     const before=JSON.stringify(s);
     for(const field of ['hash','location','rbID','file'])if(row[field])s[field]=row[field];
     if(row.comment)s.comment=row.comment;
@@ -610,18 +621,21 @@ function mergeSongs(original,rows){
     if(before===JSON.stringify(s))skipped++;
     else if(!added.has(s.id))changed.add(s.id);
   }
-  return {songs,added:added.size,changed:changed.size,skipped};
+  return {songs,added:added.size,changed:changed.size,skipped,record};
 }
 let task=null;
-async function importFiles(selected){
+async function importFiles(selected,drop=null){
   const files=Array.from(selected);
   if(!ready||pending||!files.length||$('modal').open)return;
   const job={};task=job;
   const stop=()=>task!==job;
   const rows=[],errors=[];
-  let result;
+  let result,link;
   show('Import songs','<p id="progress" role="status"></p><progress id="meter"></progress>',()=>{
-    if(result)commit({...data,songs:result.songs,current:data.current||result.songs[0]?.id});
+    if(!result)return;
+    const next={...data,songs:result.songs,current:data.current||result.songs[0]?.id};
+    if(link&&$('alsoLink').checked)saveGraph(withBranch(next,drop.node,link,drop.point),'Song connected');
+    else commit(next);
   });
   $('save').disabled=true;
   $('meter').max=files.length;
@@ -642,18 +656,40 @@ async function importFiles(selected){
   if(stop())return;
   result=mergeSongs(data.songs,rows);
   const ok=result.added+result.changed>0;
-  $('save').disabled=!ok;
+  if(drop&&files.length===1&&result.record&& !/\.xml$/i.test(files[0].name)){
+    const pair=pairFor(drop.node.song.id,result.record.id);
+    if(pair.from!==pair.to&&!data.links.some(l=>l.from===pair.from&&l.to===pair.to)){
+      link={id:newId(),...pair,note:''};
+    }
+  }
+  $('save').disabled=!ok&&!link;
   $('save').textContent='Import';
   const missing=rows.filter(r=>!r.bpm||!camelot(r.key)).length;
   $('fields').innerHTML=`<strong>${result.added} new · ${result.changed} updated · ${result.skipped} unchanged</strong>
+    ${link?`<label class="row"><input id="alsoLink" type="checkbox" checked style="width:auto">Connect ${esc(result.songs.find(s=>s.id===link.from).title)} → ${esc(result.songs.find(s=>s.id===link.to).title)}</label>`:''}
     <p>${missing?missing+' with missing tempo or unrecognized key. ':''}Manual corrections and your notes stay in place.</p>
     ${errors.length?'<div class="issues">'+errors.map(e=>'<p>'+esc(e)+'</p>').join('')+'</div>':''}
     <div class="records">${rows.map(s=>`<div><span><strong>${esc(s.title)}</strong><small>${esc(s.artist)}</small></span><span>${esc(s.bpm||'—')} BPM<small>${esc(s.bpmSource)}</small></span><span>${esc(s.key||'—')}<small>${esc(s.keySource)}</small></span></div>`).join('')}</div>`;
 }
 $('import').onclick=()=>$('files').click();
 $('files').onchange=e=>{const files=Array.from(e.target.files);e.target.value='';importFiles(files)};
-document.addEventListener('dragover',e=>e.preventDefault());
-document.addEventListener('drop',e=>{e.preventDefault();importFiles(e.dataTransfer.files)});
+let dropTimer;
+document.addEventListener('dragover',e=>{
+  e.preventDefault();
+  if(!Array.from(e.dataTransfer.types).includes('Files')||$('modal').open)return;
+  e.dataTransfer.dropEffect='copy';
+  const n=nodeAt(e.target);
+  $('map').classList.add('dropping');
+  mark(n,e,n?'Import at '+n.song.title:'Drop audio or Rekordbox XML');
+  clearTimeout(dropTimer);dropTimer=setTimeout(clearMarks,450);
+});
+document.addEventListener('drop',e=>{
+  e.preventDefault();
+  clearMarks();clearTimeout(dropTimer);
+  const n=nodeAt(e.target);
+  const drop=board&&e.target.closest('#map')?{node:n||board.root,point:n?null:canvasPoint(e)}:null;
+  importFiles(e.dataTransfer.files,drop);
+});
 function relation(a,b){
   if(!a||!b)return '';
   const f=fit(a,b);
@@ -682,6 +718,304 @@ $('compare').onclick=()=>{
   };
   $('match').onchange=draw;$('find').oninput();
 };
+
+// The library is shared. Each root and direction has its own arrangement,
+// keyed by edge path so two occurrences of the same song can move separately.
+const cardWidth=250, rowHeight=176, column=344;
+let board=null,drag=null,ignoreClick=false,lastMove=null,queuedMove=null;
+const layoutKey=(root=data.current)=> (incoming?'in:':'out:')+root;
+const limits=(x,min,max)=>Math.max(min,Math.min(max,x));
+const nameOf=t=>[t.title,t.artist].filter(Boolean).join(' · ');
+function disc(track){
+  const hue=[...track.title].reduce((h,c)=>(h*31+c.charCodeAt(0))%360,127);
+  return `<i class="disc" style="--hue:${hue}" aria-hidden="true"></i>`;
+}
+function graphNotice(text){
+  $('feedback').textContent=text;
+  $('feedback').hidden=false;
+  clearTimeout(graphNotice.timeout);
+  graphNotice.timeout=setTimeout(()=>$('feedback').hidden=true,3400);
+}
+function graphSaved(ok){
+  if(ok)lastMove=queuedMove;
+  else if(queuedMove){render();graphNotice('Could not save the graph. Check available storage.');}
+  queuedMove=null;
+}
+function saveGraph(next,message){
+  if(pending||!ready)return;
+  queuedMove={previous:data,message,key:layoutKey(next.current),added:next.links.length>data.links.length?next.links.at(-1).id:null};
+  commit(next);
+}
+function point(x,y){
+  return {x:Math.round(limits(x,cardWidth/2+20,100000)),y:Math.round(limits(y,99,100000))};
+}
+function place(next,root,path,pos){
+  const key=layoutKey(root);
+  return {...next,layouts:{...next.layouts,[key]:{...next.layouts?.[key],[path]:point(pos.x,pos.y)}}};
+}
+// Keep a card reachable even when a drop lands alongside an existing branch.
+function vacant(pos,exclude){
+  const others=board.nodes.filter(n=>n!==exclude);
+  const free=p=>!others.some(n=>Math.abs(n.x-p.x)<cardWidth+26&&Math.abs(n.y-p.y)<166);
+  if(free(pos))return pos;
+  const options=[];
+  for(const n of others){
+    for(const dx of [-285,0,285])for(const dy of [-rowHeight,0,rowHeight]){
+      if(dx||dy)options.push(point(n.x+dx,n.y+dy));
+    }
+  }
+  const distance=p=>Math.hypot(p.x-pos.x,p.y-pos.y);
+  return options.sort((a,b)=>distance(a)-distance(b)).find(free)||pos;
+}
+function connector(a,b,depth){
+  if(Math.abs(a.x-b.x)<cardWidth+12){
+    const down=a.y<b.y?1:-1;
+    const ay=a.y+down*a.el.offsetHeight/2,by=b.y-down*b.el.offsetHeight/2,m=(ay+by)/2;
+    const x=incoming?a.x:b.x,y=incoming?ay:by,dy=(incoming?down:-down)*9;
+    const color=depth===1?'#bafa62':'#b5a1ff';
+    return `<path d="M${a.x} ${ay} C${a.x} ${m} ${b.x} ${m} ${b.x} ${by}" fill="none" stroke="${color}" stroke-width="2.1"/><path d="M${x} ${y}l-5 ${dy}h10z" fill="${color}"/>`;
+  }
+  const sign=a.x<=b.x?1:-1;
+  const start=a.x+sign*cardWidth/2,end=b.x-sign*cardWidth/2;
+  const bend=Math.max(35,Math.abs(end-start)*.47);
+  const color=depth===1?'#bafa62':'#b5a1ff';
+  const d=`M${start} ${a.y} C${start+sign*bend} ${a.y} ${end-sign*bend} ${b.y} ${end} ${b.y}`;
+  const x=incoming?start:end,y=incoming?a.y:b.y,tip=(incoming?sign:-sign)*10;
+  return `<path d="${d}" stroke="${color}" stroke-width="2.1" fill="none"/><path d="M${x} ${y}l${tip} -5v10z" fill="${color}"/>`;
+}
+function wires(){
+  $('lines').innerHTML=board.nodes.filter(n=>n.parent).map(n=>connector(n.parent,n,n.depth)).join('');
+}
+function nodeHTML(n){
+  const s=n.song,l=n.edge,f=l?fit(song(l.from),song(l.to)):null;
+  const meta=[s.bpm?s.bpm+' BPM':'',s.key].filter(Boolean);
+  const source=n.depth===0;
+  return `<div class="node ${source?'root':''}" data-index="${n.index}" data-depth="${n.depth}" style="left:${n.x}px;top:${n.y}px">
+    <button class="track" data-song="${esc(s.id)}" title="${esc(nameOf(s))} · Drag to move">
+      <div class="identity">${disc(s)}<span><strong>${esc(s.title)}</strong><small>${esc(s.artist||'')}</small></span></div>
+      <div class="meta">${esc(meta.join('  ·  '))||'—'}${source?'<b>Current</b>':''}</div>
+      ${f?`<div class="fit"><span class="${f.tone}">${f.harmony}</span><span class="${f.tempo}">${f.pace}</span></div>`:''}
+    </button>
+    ${l?`<button class="note" data-link="${esc(l.id)}" title="${esc(l.note||'Edit transition')}">${esc(l.note||'Edit transition')}</button>`:'<button class="note" id="branch">Add transition</button>'}
+    <button class="socket" aria-label="Connect ${esc(s.title)}" title="Drag to another song to connect, or click to choose a song">+</button>
+  </div>`;
+}
+function moveCard(n){
+  n.el.style.left=n.x+'px';n.el.style.top=n.y+'px';
+  if($('landing')){$('landing').style.left=n.x+column+'px';$('landing').style.top=n.y+'px'}
+}
+function scaleBoard(zoom,fitAll=false){
+  const map=$('map'),chart=$('chart');
+  const {nodes}=board;
+  const width=Math.max(...nodes.map(n=>n.x))+(nodes.length===1?column:0)+cardWidth/2+36;
+  const height=Math.max(...nodes.map(n=>n.y))+110;
+  const ratio=Math.min(map.clientWidth/width,(map.clientHeight-8)/height);
+  board.zoom=limits(fitAll?Math.min(1.15,ratio):zoom,.28,1.8);
+  const z=board.zoom;
+  chart.style.width=Math.max(width,map.clientWidth/z)+'px';
+  chart.style.height=Math.max(height,map.clientHeight/z)+'px';
+  chart.style.transform='scale('+z+')';
+  $('tree').style.width=Math.ceil(Math.max(map.clientWidth,width*z))+'px';
+  $('tree').style.height=Math.ceil(Math.max(map.clientHeight,height*z))+'px';
+  $('zoom').textContent=Math.round(z*100)+'%';
+  if(fitAll){map.scrollTop=0;map.scrollLeft=0}
+}
+function zoomAt(factor,cx,cy){
+  const map=$('map'),old=board.zoom;
+  const x=(map.scrollLeft+cx)/old,y=(map.scrollTop+cy)/old;
+  scaleBoard(old*factor);
+  map.scrollLeft=x*board.zoom-cx;map.scrollTop=y*board.zoom-cy;
+}
+function drawBoard(){
+  const map=$('map'),key=layoutKey(),layout=data.layouts?.[key]||{};
+  const previous=board?.key===key?board:null;
+  const oldX=map.scrollLeft,oldY=map.scrollTop;
+  const edges=new Map(),nodes=[];
+  for(const l of data.links){
+    const id=incoming?l.to:l.from;
+    if(!edges.has(id))edges.set(id,[]);
+    edges.get(id).push(l);
+  }
+  const target=l=>incoming?l.from:l.to;
+  const levels=(edges.get(data.current)||[]).reduce((n,l)=>n+(edges.get(target(l))?.length||1),0)>60?1:2;
+  let slot=0;
+  function visit(id,depth,parent,edge,path){
+    const n={index:nodes.length,song:song(id),depth,parent,edge,path};
+    nodes.push(n);
+    const children=depth<levels?(edges.get(id)||[]).map(l=>visit(target(l),depth+1,n,l,path+'/'+l.id)):[];
+    n.y=children.length?(children[0].y+children.at(-1).y)/2:(slot++)*rowHeight+110;
+    return n;
+  }
+  const root=visit(data.current,0,null,null,'root');
+  const step=limits((map.clientWidth-315)/2,315,410);
+  const z=previous?.zoom||Math.min(1,map.clientWidth/(nodes.length===1?650:315+step*levels));
+  const shift=Math.max(0,(map.clientHeight/z-((slot-1)*rowHeight+220))/2);
+  const placed=[];
+  for(const n of nodes){
+    const saved=layout[n.path];
+    n.fixed=Number.isFinite(saved?.x)&&Number.isFinite(saved?.y);
+    Object.assign(n,n.fixed?point(saved.x,saved.y):point(165+step*n.depth,n.y+shift));
+    if(n.fixed)placed.push(n);
+  }
+  for(const n of nodes.filter(n=>!n.fixed)){
+    while(placed.some(p=>Math.abs(p.x-n.x)<cardWidth+22&&Math.abs(p.y-n.y)<164))n.y+=rowHeight;
+    placed.push(n);
+  }
+  board={key,nodes,root,levels,zoom:z};
+  map.innerHTML=`<div id="tree"><div id="chart"><svg id="lines" aria-hidden="true"></svg>${nodes.map(nodeHTML).join('')}
+    ${nodes.length===1?`<button id="landing" style="top:${root.y}px;left:${root.x+column}px"><span>＋</span> Drop a song here<small>${incoming?'Mix from':'Mix into'} · or click to choose</small></button>`:''}
+    </div></div>`;
+  for(const n of nodes)n.el=$('chart').querySelector('[data-index="'+n.index+'"]');
+  $('branch').onclick=()=>linkForm();
+  if($('landing'))$('landing').onclick=()=>linkForm();
+  $('undoMove').disabled=!lastMove||lastMove.key!==key;
+  $('undoMove').textContent=lastMove?.message==='Song connected'?'Undo import':'Undo drag';
+  $('arrange').disabled=!Object.keys(layout).length;
+  scaleBoard(z);wires();
+  map.scrollLeft=previous?oldX:0;
+  map.scrollTop=previous?oldY:Math.max(0,root.y*board.zoom-map.clientHeight/2);
+  if(lastMove?.added && lastMove.key===key){
+    const added=nodes.find(n=>n.edge?.id===lastMove.added);
+    if(added){
+      const area=map.getBoundingClientRect(),box=added.el.getBoundingClientRect();
+      if(box.right>area.right+1||box.bottom>area.bottom+1||box.left<area.left-1||box.top<area.top-1){
+        if(nodes.length<14)scaleBoard(1,true);
+        else added.el.scrollIntoView({block:'nearest',inline:'nearest'});
+      }
+    }
+    delete lastMove.added;
+  }
+}
+function nodeAt(el){
+  const card=el?.closest('.node');
+  return card?board.nodes[Number(card.dataset.index)]:null;
+}
+function canvasPoint(e){
+  const box=$('chart').getBoundingClientRect();
+  return point((e.clientX-box.left)/board.zoom,(e.clientY-box.top)/board.zoom);
+}
+function pairFor(anchor,id){
+  return incoming?{from:id,to:anchor}:{from:anchor,to:id};
+}
+function addBranch(n,id,pos){
+  const anchor=n.song.id;
+  if(anchor===id)return graphNotice('Choose a different song.');
+  const pair=pairFor(anchor,id);
+  if(data.links.some(l=>l.from===pair.from&&l.to===pair.to))return graphNotice('That transition is already saved.');
+  const edge={id:newId(),...pair,note:''};
+  saveGraph(withBranch(data,n,edge,pos),'Transition saved');
+}
+function withBranch(base,n,edge,pos){
+  const anchor=n.song.id;
+  let next={...base,links:[...base.links,edge]};
+  if(n.depth>=board.levels){
+    trail.push(data.current);next.current=anchor;
+  }else if(pos){
+    const positions={};
+    for(const p of board.nodes)positions[p.path]=point(p.x,p.y);
+    next.layouts={...next.layouts,[board.key]:positions};
+    next=place(next,data.current,n.path+'/'+edge.id,vacant(pos));
+  }
+  return next;
+}
+function clearMarks(){
+  document.querySelectorAll('.receiving').forEach(el=>el.classList.remove('receiving'));
+  $('map').classList.remove('dropping');
+  $('dragLabel').hidden=true;
+  $('guide').replaceChildren();
+}
+function mark(n,e,text){
+  document.querySelectorAll('.receiving').forEach(el=>el.classList.remove('receiving'));
+  n?.el.classList.add('receiving');
+  $('dragLabel').hidden=false;
+  $('dragLabel').textContent=text;
+  $('dragLabel').style.left=Math.max(8,Math.min(e.clientX+16,innerWidth-$('dragLabel').offsetWidth-12))+'px';
+  $('dragLabel').style.top=Math.max(8,Math.min(e.clientY+17,innerHeight-60))+'px';
+}
+function endDrag(cancel=false){
+  if(!drag)return;
+  const d=drag;drag=null;
+  clearMarks();document.body.classList.remove('dragging');
+  d.node?.el.classList.remove('moving');
+  if(!d.active)return;
+  if(cancel&&d.el.hasPointerCapture(d.pointer))d.el.releasePointerCapture(d.pointer);
+  ignoreClick=true;setTimeout(()=>ignoreClick=false,0);
+  if(cancel){
+    if(d.kind==='move'){Object.assign(d.node,d.origin);moveCard(d.node);wires()}
+    return;
+  }
+  if(d.kind==='move'){
+    const pos=vacant(point(d.node.x,d.node.y),d.node);
+    saveGraph(place(data,data.current,d.node.path,pos),'Position saved');
+  }else if(d.kind==='library'&&d.over){
+    addBranch(d.overNode||board.root,d.id,d.overNode?null:d.point);
+  }else if(d.kind==='wire'&&d.overNode){
+    addBranch(d.node,d.overNode.song.id);
+  }
+}
+document.addEventListener('pointerdown',e=>{
+  if(!ready||!board||pending||e.button!==0||!e.isPrimary||$('modal').open)return;
+  const lib=e.target.closest('#list [data-song]'),node=nodeAt(e.target);
+  const kind=lib?'library':e.target.closest('.socket')?'wire':e.target.closest('.track')?'move':
+    e.target.closest('#map')&&!e.target.closest('button,.node')?'pan':null;
+  if(!kind)return;
+  drag={kind,id:lib?.dataset.song,node,pointer:e.pointerId,x:e.clientX,y:e.clientY,el:e.target.closest('button')||$('map'),
+    origin:node?{x:node.x,y:node.y}:null,left:$('map').scrollLeft,top:$('map').scrollTop};
+});
+document.addEventListener('pointermove',e=>{
+  const d=drag;
+  if(!d||e.pointerId!==d.pointer)return;
+  const dx=e.clientX-d.x,dy=e.clientY-d.y;
+  if(!d.active&&Math.hypot(dx,dy)<5)return;
+  if(!d.active){
+    d.active=true;d.el.setPointerCapture(e.pointerId);
+    document.body.classList.add('dragging');
+  }
+  if(d.kind==='pan'){
+    $('map').scrollLeft=d.left-dx;$('map').scrollTop=d.top-dy;return;
+  }
+  if(d.kind==='move'){
+    Object.assign(d.node,point(d.origin.x+dx/board.zoom,d.origin.y+dy/board.zoom));
+    d.node.el.classList.add('moving');moveCard(d.node);wires();return;
+  }
+  const el=document.elementFromPoint(e.clientX,e.clientY);
+  d.over=!!el?.closest('#map');d.overNode=nodeAt(el);
+  d.point=canvasPoint(e);
+  const anchor=d.kind==='wire'?d.node:d.overNode||board.root;
+  const other=d.kind==='wire'?d.overNode?.song:song(d.id);
+  const box=anchor.el.getBoundingClientRect(),x=box.right,y=(box.top+box.bottom)/2;
+  $('guide').innerHTML=`<path d="M${x} ${y} Q${x+65} ${y} ${e.clientX} ${e.clientY}" fill="none" stroke="#bafa62" stroke-width="2" stroke-dasharray="6 5"/>`;
+  const titles=other?[anchor.song.title,other.title]:[];
+  const match=other&&(incoming?fit(other,anchor.song):fit(anchor.song,other));
+  if(incoming)titles.reverse();
+  mark(d.overNode,e,!d.over?'Drop on the map':!other?'Drop on another song':other===anchor.song?'Choose another song':titles.join(' → ')+'   ·   '+match.harmony+'   ·   '+match.pace);
+});
+document.addEventListener('pointerup',e=>{if(drag?.pointer===e.pointerId)endDrag()});
+document.addEventListener('pointercancel',()=>endDrag(true));
+window.addEventListener('blur',()=>endDrag(true));
+document.addEventListener('keydown',e=>{if(e.key==='Escape')endDrag(true)});
+document.addEventListener('click',e=>{
+  if(ignoreClick){e.preventDefault();e.stopImmediatePropagation();return}
+  if(e.target.closest('.socket')){
+    const n=nodeAt(e.target);
+    if(n.song.id!==data.current)follow(n.song.id);
+    linkForm();
+  }
+},true);
+$('undoMove').onclick=()=>{if(!pending&&lastMove)commit(lastMove.previous)};
+$('arrange').onclick=()=>{
+  const layouts={...data.layouts};delete layouts[board.key];
+  board=null;saveGraph({...data,layouts},'Layout reset');
+};
+$('zoomIn').onclick=()=>zoomAt(1.15,$('map').clientWidth/2,$('map').clientHeight/2);
+$('zoomOut').onclick=()=>zoomAt(1/1.15,$('map').clientWidth/2,$('map').clientHeight/2);
+$('zoom').onclick=()=>scaleBoard(1,true);
+$('map').addEventListener('wheel',e=>{
+  if(!board||!e.ctrlKey)return;
+  e.preventDefault();
+  const box=$('map').getBoundingClientRect();
+  zoomAt(Math.exp(-e.deltaY*.01),e.clientX-box.left,e.clientY-box.top);
+},{passive:false});
 
 try{if(bridge)bridge.postMessage('load');else load(localStorage.getItem(key))}catch{failed()}
 </script></html>
