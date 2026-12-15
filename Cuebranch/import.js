@@ -102,11 +102,12 @@ async function importFiles(selected,drop=null){
   const job={};task=job;
   const stop=()=>task!==job;
   const rows=[],errors=[];
-  let result,link;
+  let result,link,placeOnMap;
   show('Import songs','<p id="progress" role="status"></p><progress id="meter"></progress>',()=>{
     if(!result)return;
     const next={...data,songs:result.songs,current:data.current||result.songs[0]?.id};
-    if(link&&$('alsoLink').checked)saveGraph(withBranch(next,drop.node,link,drop.point),'Song connected');
+    if(placeOnMap)saveGraph(pinSong(next,result.record.id,drop.point),'Song imported');
+    else if(link&&$('alsoLink').checked)saveGraph(withBranch(next,drop.node,link),'Song connected');
     else commit(next);
   });
   $('save').disabled=true;
@@ -128,14 +129,16 @@ async function importFiles(selected,drop=null){
   if(stop())return;
   result=mergeSongs(data.songs,rows);
   const ok=result.added+result.changed>0;
-  if(drop&&files.length===1&&result.record&& !/\.xml$/i.test(files[0].name)){
+  const single=drop&&files.length===1&&result.record&&!/\.xml$/i.test(files[0].name);
+  placeOnMap=single&&!drop.node;
+  if(single&&drop.node){
     const pair=pairFor(drop.node.song.id,result.record.id);
     if(pair.from!==pair.to&&!data.links.some(l=>l.from===pair.from&&l.to===pair.to)){
       link={id:newId(),...pair,note:''};
     }
   }
-  $('save').disabled=!ok&&!link;
-  $('save').textContent='Import';
+  $('save').disabled=!ok&&!link&&!placeOnMap;
+  $('save').textContent=placeOnMap?'Place on graph':'Import';
   const missing=rows.filter(r=>!r.bpm||!camelot(r.key)).length;
   $('fields').innerHTML=`<strong>${result.added} new · ${result.changed} updated · ${result.skipped} unchanged</strong>
     ${link?`<label class="row"><input id="alsoLink" type="checkbox" checked style="width:auto">Connect ${esc(result.songs.find(s=>s.id===link.from).title)} → ${esc(result.songs.find(s=>s.id===link.to).title)}</label>`:''}
@@ -159,7 +162,7 @@ document.addEventListener('drop',e=>{
   e.preventDefault();
   clearMarks();clearTimeout(dropTimer);
   const n=nodeAt(e.target);
-  const drop=board&&e.target.closest('#map')?{node:n||board.root,point:n?null:canvasPoint(e)}:null;
+  const drop=e.target.closest('#map')?{node:n,point:n?null:canvasPoint(e)}:null;
   importFiles(e.dataTransfer.files,drop);
 });
 function relation(a,b){

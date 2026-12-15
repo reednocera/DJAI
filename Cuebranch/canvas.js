@@ -33,7 +33,7 @@ function place(next,root,path,pos){
 }
 // Keep a card reachable even when a drop lands alongside an existing branch.
 function vacant(pos,exclude){
-  const others=board.nodes.filter(n=>n!==exclude);
+  const others=(board?.nodes||[]).filter(n=>n!==exclude);
   const free=p=>!others.some(n=>Math.abs(n.x-p.x)<cardWidth+26&&Math.abs(n.y-p.y)<190);
   if(free(pos))return pos;
   const options=[];
@@ -73,6 +73,12 @@ function wires(){
   $('lines').innerHTML=board.edges.map(connector).join('');
 }
 $('map').addEventListener('click',e=>{
+  const hide=e.target.closest('.hideCard');
+  if(hide){
+    const id=nodeAt(hide).song.id;
+    saveGraph({...data,pinned:data.pinned.filter(x=>x!==id)},'Removed from graph');
+    return;
+  }
   const wire=e.target.closest('.wire');
   if(wire)linkForm(data.links.find(l=>l.id===wire.dataset.link));
 });
@@ -88,18 +94,19 @@ function nodeHTML(n){
       ${f?`<div class="fit"><span class="${f.tone}">${f.harmony}</span><span class="${f.tempo}">${f.pace}</span></div>`:''}
     </button>
     ${l?n.related.map(note).join(''):source?'<button class="note" id="branch">Add transition</button>':`<div class="degree">${n.inputs} in · ${n.outputs} out</div>`}
+    ${!n.neighbors.size?'<button class="hideCard" title="Remove from graph and keep in library" aria-label="Remove from graph">×</button>':''}
     <button class="socket" aria-label="Connect ${esc(s.title)}" title="Drag to another song to connect, or click to choose a song">+</button>
   </div>`;
 }
 function moveCard(n){
   n.el.style.left=n.x+'px';n.el.style.top=n.y+'px';
-  if($('landing')){$('landing').style.left=n.x+column+'px';$('landing').style.top=n.y+'px'}
+
 }
 function scaleBoard(zoom,fitAll=false){
   const map=$('map'),chart=$('chart');
   const {nodes}=board;
-  const width=Math.max(...nodes.map(n=>n.x))+(nodes.length===1?column:0)+cardWidth/2+36;
-  const height=Math.max(...nodes.map(n=>n.y))+110;
+  const width=Math.max(0,...nodes.map(n=>n.x))+cardWidth/2+36;
+  const height=Math.max(0,...nodes.map(n=>n.y))+110;
   const ratio=Math.min(map.clientWidth/width,(map.clientHeight-8)/height);
   board.zoom=limits(fitAll?Math.min(1.15,ratio):zoom,Math.min(.28,ratio),1.8);
   const z=board.zoom;
@@ -144,7 +151,7 @@ function arrangeSongs(nodes){
       const band=levels.slice(i,i+wrap);
       const rows=Math.max(...band.map(layer=>layer.length));
       band.forEach((layer,j)=>layer.forEach((n,k)=>{
-        n.x=165+column*(base+i/wrap%2?wrap-1-j:j);
+        n.x=165+column*(base+(i/wrap%2?wrap-1-j:j));
         n.y=y+rowHeight*(k+(rows-layer.length)/2);
       }));
       y+=rows*rowHeight+40;
@@ -158,6 +165,7 @@ function arrangeSongs(nodes){
 }
 function locateSong(id){
   const n=board.byId.get(id),map=$('map');
+  if(!n)return;
   if(board.zoom<.55)scaleBoard(.85);
   map.scrollLeft=n.x*board.zoom-map.clientWidth/2;
   map.scrollTop=n.y*board.zoom-map.clientHeight/2;
@@ -166,7 +174,10 @@ function drawBoard(){
   const map=$('map'),key=layoutKey(),layout=data.layouts?.[key]||{};
   const previous=board;
   const oldX=map.scrollLeft,oldY=map.scrollTop;
-  const nodes=data.songs.map((song,index)=>({song,index,path:song.id,neighbors:new Set(),related:[],inputs:0,outputs:0}));
+  // Layout entries may include unrelated songs from older versions.
+  const visible=new Set(data.pinned||[]);
+  for(const {from,to} of data.links){visible.add(from);visible.add(to)}
+  const nodes=data.songs.filter(s=>visible.has(s.id)).map((song,index)=>({song,index,path:song.id,neighbors:new Set(),related:[],inputs:0,outputs:0}));
   const byId=new Map(nodes.map(n=>[n.song.id,n])),root=byId.get(data.current);
   const edges=data.links.map(link=>{
     const a=byId.get(link.from),b=byId.get(link.to);
@@ -192,21 +203,19 @@ function drawBoard(){
   const z=previous?.zoom||1;
   board={key,nodes,root,edges,byId,zoom:z};
   map.innerHTML=`<div id="tree"><div id="chart"><svg id="lines" aria-hidden="true"></svg>${nodes.map(nodeHTML).join('')}
-    ${nodes.length===1?`<button id="landing" style="top:${root.y}px;left:${root.x+column}px"><span>＋</span> Drop a song here<small>${incoming?'Mix from':'Mix into'} · or click to choose</small></button>`:''}
-    </div></div>`;
+    </div></div>${nodes.length?'':'<div class="emptyMap"><strong>Drag a song here</strong><span>Drop on a song to connect it, or on open space to place it.</span></div>'}`;
   for(const n of nodes)n.el=$('chart').querySelector('[data-index="'+n.index+'"]');
-  $('branch').onclick=()=>linkForm();
-  if($('landing'))$('landing').onclick=()=>linkForm();
+  if($('branch'))$('branch').onclick=()=>linkForm();
   $('undoMove').disabled=!lastMove||lastMove.key!==key;
-  $('undoMove').textContent=lastMove?.message==='Song connected'?'Undo import':'Undo drag';
+  $('undoMove').textContent=['Song connected','Song imported'].includes(lastMove?.message)?'Undo import':lastMove?.message==='Removed from graph'?'Undo removal':'Undo drag';
   $('arrange').disabled=!Object.keys(layout).length;
-  scaleBoard(z,nodes.length<=14&&(!previous||nodes.length!==previous.nodes.length));wires();
+  scaleBoard(z,nodes.length>0&&nodes.length<=14&&!Object.keys(layout).length&&(!previous||nodes.length!==previous.nodes.length));wires();
   if(previous&&previous.nodes.length===nodes.length){
     map.scrollLeft=oldX;map.scrollTop=oldY;
   }else if(nodes.length>14)locateSong(data.current);
   if(lastMove?.added){
     const added=edges.find(e=>e.link.id===lastMove.added);
-    if(added&&nodes.length<=14)scaleBoard(1,true);
+    if(added&&nodes.length<=14&&!Object.keys(layout).length)scaleBoard(1,true);
     else if(added)locateSong((incoming?added.a:added.b).song.id);
     delete lastMove.added;
   }
@@ -216,29 +225,32 @@ function nodeAt(el){
   return card?board.nodes[Number(card.dataset.index)]:null;
 }
 function canvasPoint(e){
-  const box=$('chart').getBoundingClientRect();
-  return point((e.clientX-box.left)/board.zoom,(e.clientY-box.top)/board.zoom);
+  const box=($('chart')||$('map')).getBoundingClientRect(),z=board?.zoom||1;
+  return point((e.clientX-box.left)/z,(e.clientY-box.top)/z);
 }
 function pairFor(anchor,id){
   return incoming?{from:id,to:anchor}:{from:anchor,to:id};
 }
-function addBranch(n,id,pos){
+function pinSong(base,id,pos){
+  const pinned=[...new Set([...(base.pinned||[]),id])];
+  const layout={...base.layouts?.master};
+  for(const n of board?.nodes||[])layout[n.path]=point(n.x,n.y);
+  const next={...base,pinned,layouts:{...base.layouts,master:layout}};
+  return place(next,data.current,id,vacant(pos,board?.byId.get(id)));
+}
+function addBranch(n,id){
   const anchor=n.song.id;
   if(anchor===id)return graphNotice('Choose a different song.');
   const pair=pairFor(anchor,id);
   if(data.links.some(l=>l.from===pair.from&&l.to===pair.to))return graphNotice('That transition is already saved.');
   const edge={id:newId(),...pair,note:''};
-  saveGraph(withBranch(data,n,edge,pos),'Transition saved');
+  saveGraph(withBranch(data,n,edge),'Transition saved');
 }
-function withBranch(base,n,edge,pos){
+function withBranch(base,n,edge){
   const id=edge.from===n.song.id?edge.to:edge.from;
   const other=board.byId.get(id);
   let next={...base,links:[...base.links,edge]};
-  if(pos){
-    const positions=Object.fromEntries(board.nodes.map(p=>[p.path,point(p.x,p.y)]));
-    next.layouts={...next.layouts,[board.key]:positions};
-    next=place(next,data.current,id,vacant(pos,other));
-  }else if(!other&&base.layouts?.master){
+  if(!other&&base.layouts?.master){
     next=place(next,data.current,id,vacant(point(n.x+column,n.y)));
   }
   return next;
@@ -273,7 +285,8 @@ function endDrag(cancel=false){
     const pos=vacant(point(d.node.x,d.node.y),d.node);
     saveGraph(place(data,data.current,d.node.path,pos),'Position saved');
   }else if(d.kind==='library'&&d.over){
-    addBranch(d.overNode||board.root,d.id,d.overNode?null:d.point);
+    if(d.overNode)addBranch(d.overNode,d.id);
+    else saveGraph(pinSong(data,d.id,d.point),'Song placed');
   }else if(d.kind==='wire'&&d.overNode){
     addBranch(d.node,d.overNode.song.id);
   }
@@ -306,7 +319,12 @@ document.addEventListener('pointermove',e=>{
   const el=document.elementFromPoint(e.clientX,e.clientY);
   d.over=!!el?.closest('#map');d.overNode=nodeAt(el);
   d.point=canvasPoint(e);
-  const anchor=d.kind==='wire'?d.node:d.overNode||board.root;
+  const anchor=d.kind==='wire'?d.node:d.overNode;
+  if(!anchor){
+    $('guide').replaceChildren();
+    mark(null,e,d.over?'Place '+song(d.id).title+' without a transition':'Drop on the map');
+    return;
+  }
   const other=d.kind==='wire'?d.overNode?.song:song(d.id);
   const box=anchor.el.getBoundingClientRect(),x=box.right,y=(box.top+box.bottom)/2;
   $('guide').innerHTML=`<path d="M${x} ${y} Q${x+65} ${y} ${e.clientX} ${e.clientY}" fill="none" stroke="#bafa62" stroke-width="2" stroke-dasharray="6 5"/>`;

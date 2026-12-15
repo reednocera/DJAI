@@ -106,7 +106,7 @@ body.focus{grid-template-columns:minmax(0,1fr)}
 #tree{display:block;min-height:0;overflow:clip}
 #chart{transform-origin:0 0;position:absolute;left:0;top:0}
 #tree,#chart{touch-action:none}
-#list button,.node .track,#landing{cursor:grab;user-select:none;-webkit-user-select:none}
+#list button,.node .track{cursor:grab;user-select:none;-webkit-user-select:none}
 body.dragging,body.dragging *{cursor:grabbing!important;user-select:none!important;-webkit-user-select:none!important}
 .disc{width:32px;height:32px;display:block;flex:none;border-radius:50%;border:1px solid #44464a;background:radial-gradient(circle,#111 0 6%,hsl(var(--hue) 66% 70%) 7% 37%,#121315 38% 48%,transparent 49%),repeating-radial-gradient(#171819 0 2px,#38393a 2px 3px);box-shadow:0 1px 3px #0006}
 #list button{touch-action:pan-y;border-bottom:1px solid #222629;border-radius:4px}
@@ -127,9 +127,10 @@ body.dragging,body.dragging *{cursor:grabbing!important;user-select:none!importa
 .root .socket{color:var(--accent);border-color:#9dcf52;background:#202c17}
 .node .socket:hover{background:#484050;color:white}
 .node.moving,.node.receiving{box-shadow:0 0 0 4px #c1f85a38,0 8px 22px #0008;border-color:var(--accent);z-index:2}
-#landing{position:absolute;transform:translate(-50%,-50%);width:244px;border:1px dashed #60666a;color:var(--ink);background:#15181ade;padding:24px;border-radius:12px;cursor:pointer}
-#landing:hover{border-color:var(--accent)}
-#landing span{display:block;font-size:26px;color:var(--accent);margin-bottom:8px}
+.emptyMap{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;pointer-events:none;padding:22px;text-align:center;color:var(--dim)}
+.emptyMap strong{color:var(--ink);font-size:20px}
+.node .hideCard{position:absolute;top:-9px;right:-9px;border-radius:50%;width:23px;height:23px;background:#303336;padding:0;text-align:center;color:var(--dim)}
+.node .hideCard:hover{background:#494c50;color:white}
 #guide{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:4}
 #dragLabel,#feedback{position:fixed;z-index:5;pointer-events:none;background:#c0f862;color:#151815;padding:10px 14px;border-radius:7px;max-width:65vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 20px #0008;font-weight:600}
 #feedback{bottom:68px;left:50%;transform:translateX(-50%)}
@@ -282,7 +283,7 @@ function songForm(s){
     commit({...data,songs,current:item.id});
   },s?()=>{
     const links=data.links.filter(l=>l.from!==s.id&&l.to!==s.id),songs=data.songs.filter(other=>other.id!==s.id);
-    confirmRemoval('Delete '+s.title+' and its '+(data.links.length-links.length)+' linked transitions?',{...data,songs,links,current:songs[0]?.id??null});
+    confirmRemoval('Delete '+s.title+' and its '+(data.links.length-links.length)+' linked transitions?',{...data,songs,links,pinned:(data.pinned||[]).filter(id=>id!==s.id),current:songs[0]?.id??null});
   }:null);
   if($('halve'))for(const [id,scale] of [['halve',.5],['twice',2]]){
     $(id).onclick=()=>{

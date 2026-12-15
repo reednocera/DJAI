@@ -11,7 +11,7 @@ try {
   await p.goto(url);
   await p.evaluate(()=>{
     const songs=['Echo','Blue','Green','Gold','Violet'].map((title,i)=>({title,id:String(i),artist:'DJ',key:'9A',bpm:'123'}));
-    localStorage.setItem('cuebranch.map.v1',JSON.stringify({version:1,songs,links:[],current:'0'}));
+    localStorage.setItem('cuebranch.map.v1',JSON.stringify({version:1,songs,links:[],layouts:{master:{4:{x:760,y:400}}},current:'0'}));
   });
   await p.reload();
   const state=()=>p.evaluate(()=>JSON.parse(localStorage.getItem('cuebranch.map.v1')));
@@ -24,7 +24,15 @@ try {
     if(escape)await p.keyboard.press('Escape');
     await p.mouse.up();
   };
-  await drag(lib(1),[870,655]);
+  assert.equal(await p.locator('.node').count(),0);
+  await drag(lib(0),[500,280]);
+  assert.equal((await state()).links.length,0);
+  await p.reload();
+  assert.equal(await p.locator('.node').count(),1);
+  await lib(4).click();
+  assert.equal(await card(4).count(),0);
+  await lib(0).click();
+  await drag(lib(1),await xy(card(0)));
   assert.equal((await state()).links.length,1);
   assert.equal((await state()).current,'0');
   await drag(lib(2),await xy(card(1)));
@@ -35,6 +43,11 @@ try {
   await drag(lib(3),[560,645],true);
   assert.equal((await state()).links.length,2);
   await drag(lib(3),[560,645]);
+  assert.equal((await state()).links.length,2);
+  await p.click('.node:has([data-song="3"]) .hideCard');
+  assert.equal(await card(3).count(),0);
+  assert.equal(await lib(3).count(),1);
+  await p.click('#undoMove');
   const before=await xy(card(3));
   await drag(card(3),[1190,600]);
   const after=await xy(card(3));
@@ -71,6 +84,19 @@ try {
   assert.equal(final.songs.length,6);
   assert.equal(final.links.at(-1).from,'1');
   assert.equal(final.links.at(-1).to,final.songs.at(-1).id);
+  await p.locator('#map').dispatchEvent('drop',{dataTransfer:file,clientX:640,clientY:620});
+  await p.getByText('Place on graph',{exact:true}).click();
+  assert.equal((await state()).links.length,final.links.length);
+  assert.equal((await state()).songs.length,6);
+  await p.reload();
+  assert.equal(await p.locator('.node').count(),6);
+  await lib(0).click();
+  await p.click('.node:has([data-song="4"]) .note');
+  await p.click('#remove');await p.click('#save');
+  await p.reload();
+  assert.equal(await card(4).count(),0);
+  assert.equal(await lib(4).count(),1);
+  assert.equal(await card(0).count(),1);
   assert.deepEqual(errors,[]);
   console.log('Passed library drag, branch, duplicate, self, escape, move, restore, undo, connector, zoom, reverse and audio drop.');
 }finally{await b.close()}

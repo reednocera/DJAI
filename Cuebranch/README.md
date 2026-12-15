@@ -10,15 +10,15 @@ GitHub Actions tests each main-branch change under Cuebranch/ or its workflow an
 
 ## Data and use
 
-Songs come from manual entry or the files you explicitly choose. The master graph shows every song once, including unconnected songs, and all saved transitions. Select a card to highlight incoming links in violet and outgoing links in lime. Click a line or its note to edit that transition. Click a sidebar result to locate a song on a large map. The app stores your map in ~/Library/Application Support/Cuebranch/map.json. Updates never upload the map or read another app's database. Back up the file with Cuebranch closed. The optional standalone HTML edition uses separate browser storage.
+Songs come from manual entry or the files you explicitly choose. The sidebar holds the full library. The master graph shows songs with saved transitions and songs you explicitly place on it. Selecting a library song alone never adds a card. Select a card to highlight incoming links in violet and outgoing links in lime. Click a line or its note to edit that transition. Click a sidebar result to locate a song on a large map. The app stores your map in ~/Library/Application Support/Cuebranch/map.json. Updates never upload the map or read another app's database. Back up the file with Cuebranch closed. The optional standalone HTML edition uses separate browser storage.
 
 ## Arrange the live map
 
-Drag a song from the sidebar onto open space to connect it to the current song at that spot. Drop it on another card to branch from that song. **After** places the dragged song after the target, and **Before** places it before the target. The drag label previews the order, key relationship and tempo adjustment. Drag a card’s **+** handle to another card to link songs already on the map. Changing the new link direction leaves the graph visible.
+Drag a song from the sidebar onto open space to place it without creating a link. It stays on the graph across restarts. Click × on an unconnected card to remove it from the graph while keeping the library entry. Songs added only through a transition disappear from the graph when their last link is deleted. Drop it on another card to branch from that song. **After** places the dragged song after the target, and **Before** places it before the target. The drag label previews the order, key relationship and tempo adjustment. Drag a card’s **+** handle to another card to link songs already on the map. Changing the new link direction leaves the graph visible.
 
 Drag a card to move it, or the background to pan. Use the zoom buttons and click the percentage to fit the map. The master layout is shared across all selections. Old per-song arrangements remain stored separately. **Arrange** resets the master layout. Escape cancels an active drag. **Undo drag** reverses the latest map edit before the next edit. The button reads **Undo import** when the edit included a file import.
 
-Drop one audio file on a song to import it and review the exact connection. Uncheck **Connect** to import only. Multiple files and Rekordbox collections go to the library without creating transitions.
+Drop one audio file on open space to import and place it. Drop one audio file on a song to import it and review the exact connection. Uncheck **Connect** to import only. Multiple files and Rekordbox collections go to the library without creating transitions.
 
 ## Import songs
 
