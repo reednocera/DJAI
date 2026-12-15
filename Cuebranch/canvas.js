@@ -21,7 +21,7 @@ function graphSaved(ok){
 }
 function saveGraph(next,message){
   if(pending||!ready)return;
-  queuedMove={previous:data,message,key:layoutKey(next.current),added:next.links.length>data.links.length?next.links.at(-1).id:null};
+  queuedMove={previous:data,message,fit:message==="Graph arranged",key:layoutKey(next.current),added:next.links.length>data.links.length?next.links.at(-1).id:null};
   commit(next);
 }
 function point(x,y){
@@ -29,7 +29,7 @@ function point(x,y){
 }
 function place(next,root,path,pos){
   const key=layoutKey(root);
-  return {...next,layouts:{...next.layouts,[key]:{...next.layouts?.[key],[path]:point(pos.x,pos.y)}}};
+  return {...next,fitGraph:false,layouts:{...next.layouts,[key]:{...next.layouts?.[key],[path]:point(pos.x,pos.y)}}};
 }
 // Keep a card reachable even when a drop lands alongside an existing branch.
 function vacant(pos,exclude){
@@ -45,31 +45,102 @@ function vacant(pos,exclude){
   const distance=p=>Math.hypot(p.x-pos.x,p.y-pos.y);
   return options.sort((a,b)=>distance(a)-distance(b)).find(free)||pos;
 }
-function connector({a,b,link,reverse}){
-  const color=link.from===data.current?'#c1f85a':link.to===data.current?'#bdaaff':'#78848f';
-  const vertical=Math.abs(a.x-b.x)<cardWidth+12;
-  const sign=(vertical?b.y-a.y:b.x-a.x)>0?1:-1;
-  const offset=reverse?sign*25:0;
-  const pair=(u,v)=>vertical?v+' '+u:u+' '+v;
-  const start=vertical?a.y+sign*a.el.offsetHeight/2:a.x+sign*125;
-  const end=vertical?b.y-sign*b.el.offsetHeight/2:b.x-sign*125;
-  const left=(vertical?a.x:a.y)+offset,right=(vertical?b.x:b.y)+offset;
-  const mid=(start+end)/2;
-  // Route long links through the gutter so intervening cards stay clear.
-  let d;
-  if(Math.abs(end-start)>(vertical?rowHeight:column)){
-    const lane=left-sign*(vertical?150:99);
-    d=`M${pair(start,left)} L${pair(start+sign*18,left)} L${pair(start+sign*18,lane)} L${pair(end-sign*18,lane)} L${pair(end-sign*18,right)} L${pair(end,right)}`;
-  }else{
-    d=`M${pair(start,left)} C${pair(mid,left)} ${pair(mid,right)} ${pair(end,right)}`;
+function arrowInk(link){
+  return Number.isInteger(link.colorSlot)?palette()[link.colorSlot]||'#9ba5b3':'#9ba5b3';
+}
+// Fan out endpoints on the side facing the other song. Reserve room for
+// the + control and give reciprocal transitions separate attachment points.
+function assignPorts(){
+  for(const n of board.nodes){n.ports=[[],[],[],[]];n.h=n.el.offsetHeight/2}
+  for(const e of board.edges){
+    const {a,b}=e,dx=b.x-a.x,dy=b.y-a.y;
+    const horizontal=Math.abs(dx)>=276 && (Math.abs(dy)<190||Math.abs(dx)>Math.abs(dy)*1.22);
+    const side=horizontal?(dx>0?0:2):(dy>0?1:3);
+    a.ports[side].push({e,key:'start',rank:horizontal?b.y:b.x});
+    b.ports[(side+2)%4].push({e,key:'end',rank:horizontal?a.y:a.x});
   }
-  const tip=end-sign*13;
-  return `<g class="wire" data-link="${esc(link.id)}" style="color:${color}"><title>${esc(a.song.title+' → '+b.song.title+' · '+(link.note||'Edit transition'))}</title>
-    <path d="${d}" stroke="transparent" stroke-width="16" fill="none"/>
-    <path d="${d}" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" fill="none"/>
-    <path d="M${pair(tip,right)} L${pair(tip-sign*10,right-6)} L${pair(tip-sign*10,right+6)} Z" fill="currentColor"/></g>`;
+  for(const n of board.nodes)n.ports.forEach((ports,side)=>{
+    const dx=[1,0,-1,0][side],dy=[0,1,0,-1][side];
+    const span=dx?n.h-14:100;
+    ports.sort((a,b)=>a.rank-b.rank);
+    ports.forEach(({e,key},i)=>{
+      let shift=(i-(ports.length-1)/2)*Math.min(38,2*span/Math.max(1,ports.length-1));
+      const socket=side===0&&Math.abs(shift)<16?13:0;
+      e[key]={x:n.x+dx*125+socket+(dy?shift:0),y:n.y+dy*n.h+(dx?shift:0),dx,dy};
+    });
+  });
+}
+const coords=p=>p.x+' '+p.y;
+const away=(p,r)=>({x:p.x+p.dx*r,y:p.y+p.dy*r});
+function rounded(points){
+  const toward=(a,b)=>{
+    const dist=Math.hypot(b.x-a.x,b.y-a.y),f=Math.min(.45,15/(dist||1));
+    return {x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f};
+  };
+  let d='M'+coords(points[0]);
+  for(let i=1;i<points.length-1;i++){
+    const p=points[i];
+    d+=' L'+coords(toward(p,points[i-1]))+' Q'+coords(p)+' '+coords(toward(p,points[i+1]));
+  }
+  return d+' L'+coords(points.at(-1));
+}
+function route(e){
+  const {a,b,start:s,end:t}=e;
+  const horizontal=!!s.dx;
+  const gap=Math.abs(horizontal?s.x-t.x:s.y-t.y);
+  const start=away(s,2),end=away(t,3);
+  const bend=Math.min(110,gap*.48);
+  const c=away(s,bend),d=away(t,bend);
+  const obstacles=board.nodes.filter(n=>n!==a&&n!==b);
+  const inside=(x,y)=>obstacles.some(n=>Math.abs(n.x-x)<139&&Math.abs(n.y-y)<n.h+10);
+  const steps=Math.ceil(Math.hypot(s.x-t.x,s.y-t.y)/10);
+  let blocked=false;
+  for(let i=1;i<steps;i++){
+    const u=i/steps,v=1-u;
+    const axis=k=>v**3*s[k]+3*v*v*u*c[k]+3*v*u*u*d[k]+u**3*t[k];
+    if(inside(axis('x'),axis('y'))){blocked=true;break}
+  }
+  if(!blocked)return 'M'+coords(start)+' C'+coords(c)+' '+coords(d)+' '+coords(end);
+  // Search the gutters between cards for a short unobstructed detour.
+  const p=away(s,Math.min(28,gap*.35)),q=away(t,Math.min(28,gap*.35));
+  const pair=(u,v)=>horizontal?{x:u,y:v}:{x:v,y:u};
+  const across=horizontal?'y':'x',along=horizontal?'x':'y';
+  const lanes=new Set();
+  for(const n of board.nodes){
+    const r=horizontal?n.h+20:150;
+    lanes.add(n[across]-r);lanes.add(n[across]+r);
+  }
+  const cost=l=>Math.abs(l-p[across])+Math.abs(l-q[across]);
+  const ordered=[...lanes].filter(l=>l>5).sort((l,r)=>cost(l)-cost(r));
+  let best,penalty=Infinity;
+  for(const lane of ordered){
+    const path=[p,pair(p[along],lane),pair(q[along],lane),q];
+    let hits=0;
+    for(let i=1;i<path.length;i++){
+      const u=path[i-1],v=path[i];
+      for(const n of board.nodes){
+        if(Math.abs(n.x-limits(n.x,Math.min(u.x,v.x),Math.max(u.x,v.x)))<139&&
+           Math.abs(n.y-limits(n.y,Math.min(u.y,v.y),Math.max(u.y,v.y)))<n.h+10)hits++;
+      }
+    }
+    if(hits<penalty){best=path;penalty=hits}
+    if(!hits)break;
+  }
+  return rounded([start,...best,end]);
+}
+function connector(e){
+  const {a,b,link,end}=e,d=route(e);
+  const active=a===board.root||b===board.root;
+  const angle=Math.atan2(-end.dy,-end.dx)*180/Math.PI;
+  const tip=away(end,2);
+  const headScale=limits(Math.abs(end.dx?end.x-e.start.x:end.y-e.start.y)/22,.5,1);
+  return `<g class="wire${active?' active':''}" data-link="${esc(link.id)}" style="color:${arrowInk(link)}"><title>${esc(a.song.title+' → '+b.song.title+' · '+(link.note||'Edit transition'))}</title>
+    <path d="${d}" stroke="transparent" stroke-width="18" fill="none"/>
+    <path class="shaft" d="${d}" stroke="currentColor" fill="none"/>
+    <path class="head" transform="translate(${coords(tip)}) rotate(${angle}) scale(${headScale})" d="M0 0 L-15 -8 L-12 0 L-15 8 Z" fill="currentColor"/></g>`;
 }
 function wires(){
+  assignPorts();
   $('lines').innerHTML=board.edges.map(connector).join('');
 }
 $('map').addEventListener('click',e=>{
@@ -86,7 +157,7 @@ function nodeHTML(n){
   const s=n.song,l=n.edge,f=l?fit(song(l.from),song(l.to)):null;
   const meta=[s.bpm?s.bpm+' BPM':'',s.key].filter(Boolean);
   const source=s.id===data.current;
-  const note=edge=>`<button class="note ${edge.to===data.current?'before':'after'}" data-link="${esc(edge.id)}" title="${esc(edge.note||'Edit transition')}">${esc(edge.note||'Edit transition')}</button>`;
+  const note=edge=>`<button style="--inkArrow:${arrowInk(edge)}" class="note ${edge.to===data.current?'before':'after'}" data-link="${esc(edge.id)}" title="${esc(edge.note||'Edit transition')}">${esc(edge.note||'Edit transition')}</button>`;
   return `<div class="node ${source?'root':''}" data-index="${n.index}"  style="left:${n.x}px;top:${n.y}px">
     <button class="track" data-song="${esc(s.id)}" title="${esc(nameOf(s))} · Drag to move">
       <div class="identity">${disc(s)}<span><strong>${esc(s.title)}</strong><small>${esc(s.artist||'')}</small></span></div>
@@ -125,43 +196,82 @@ function zoomAt(factor,cx,cy){
   map.scrollLeft=x*board.zoom-cx;map.scrollTop=y*board.zoom-cy;
 }
 
-function arrangeSongs(nodes){
-  const seen=new Set(),loose=[];
-  let top=110,base=0,bottom=110;
-  const columns=Math.max(3,Math.ceil(Math.sqrt(nodes.length*.85)));
-  // Traverse both directions from a source in each connected component.
-  // A shared destination or a loop never creates another copy of a song.
-  const starts=[...nodes].sort((a,b)=>(!b.inputs)-(!a.inputs)||b.outputs-a.outputs);
-  for(const start of starts){
-    if(seen.has(start))continue;
-    if(!start.neighbors.size){loose.push(start);continue}
-    const levels=[[start]];
-    seen.add(start);
-    for(const layer of levels){
-      const next=[];
-      for(const n of layer)for(const other of n.neighbors){
-        if(!seen.has(other)){seen.add(other);next.push(other)}
-      }
-      if(next.length)levels.push(next);
+// Keep each connected group together. Start near an end of the group,
+// preferring songs with no incoming transitions, then order each column
+// by the positions of its neighbors in the preceding and following columns.
+function layers(start){
+  const seen=new Set([start]),levels=[[start]];
+  for(const layer of levels){
+    const next=[];
+    for(const n of layer)for(const other of n.neighbors){
+      if(!seen.has(other)){seen.add(other);next.push(other)}
     }
-    const wrap=columns;
-    if(base+levels.length>columns){top=bottom;base=0}
-    let y=top;
-    for(let i=0;i<levels.length;i+=wrap){
-      const band=levels.slice(i,i+wrap);
-      const rows=Math.max(...band.map(layer=>layer.length));
-      band.forEach((layer,j)=>layer.forEach((n,k)=>{
-        n.x=165+column*(base+(i/wrap%2?wrap-1-j:j));
-        n.y=y+rowHeight*(k+(rows-layer.length)/2);
-      }));
-      y+=rows*rowHeight+40;
-    }
-    bottom=Math.max(bottom,y);
-    base+=Math.min(wrap,levels.length);
+    if(next.length)levels.push(next);
   }
-  top=bottom;
-  const cols=columns;
-  loose.forEach((n,i)=>{n.x=165+i%cols*column;n.y=top+Math.floor(i/cols)*rowHeight});
+  return levels;
+}
+function component(seed){
+  const initial=layers(seed),members=initial.flat();
+  const sources=members.filter(n=>!n.inputs);
+  const candidates=sources.length?sources:[members.sort((a,b)=>(b.outputs-b.inputs)-(a.outputs-a.inputs)||b.outputs-a.outputs)[0]];
+  let levels=[];
+  for(const s of candidates.slice(0,24)){
+    const test=layers(s);
+    if(test.length>levels.length)levels=test;
+  }
+  for(let pass=0;pass<4;pass++){
+    const order=pass%2?[...levels].reverse():levels;
+    let previous=new Map();
+    for(const layer of order){
+      for(const n of layer){
+        const ranks=[...n.neighbors].filter(v=>previous.has(v)).map(v=>previous.get(v));
+        n.rank=ranks.reduce((a,b)=>a+b,0)/(ranks.length||1);
+      }
+      layer.sort((a,b)=>a.rank-b.rank);
+      previous=new Map(layer.map((n,i)=>[n,i]));
+    }
+  }
+  return levels;
+}
+function arrangeSongs(nodes,aspect=1.65){
+  if(!nodes.length)return;
+  const seen=new Set(),groups=[];
+  for(const n of nodes){
+    if(seen.has(n))continue;
+    const levels=component(n);
+    for(const layer of levels)for(const member of layer)seen.add(member);
+    groups.push(levels);
+  }
+  groups.sort((a,b)=>b.flat().length-a.flat().length);
+  // Try several shelf widths and keep the arrangement that best fills the window.
+  const ideal=Math.sqrt(nodes.length*aspect*rowHeight/column);
+  let best;
+  for(let cols=Math.max(2,Math.floor(ideal*.7));cols<=Math.ceil(ideal*1.8)+1;cols++){
+    const positions=[],floor=Array(cols).fill(0);
+    for(const levels of groups){
+      const span=Math.min(cols,levels.length);
+      let left=0,top=Infinity;
+      for(let i=0;i<=cols-span;i++){
+        const y=Math.max(...floor.slice(i,i+span));
+        if(y<top){top=y;left=i}
+      }
+      let y=top;
+      for(let j=0;j<levels.length;j+=cols){
+        const band=levels.slice(j,j+cols),rows=Math.max(...band.map(l=>l.length));
+        band.forEach((layer,k)=>layer.forEach((n,r)=>{
+          const x=left+(j/cols%2?cols-1-k:k);
+          positions.push({n,x:165+column*x,y:120+y+rowHeight*(r+(rows-layer.length)/2)});
+        }));
+        y+=rows*rowHeight+28;
+      }
+      floor.fill(y+36,left,left+span);
+    }
+    const width=Math.max(...positions.map(p=>p.x))+165,height=Math.max(...positions.map(p=>p.y))+120;
+    const folds=groups.reduce((n,g)=>n+Math.floor((g.length-1)/cols),0);
+    const score=Math.max(width/aspect,height)+.08*(width/aspect+height)+folds*65;
+    if(!best||score<best.score)best={score,positions};
+  }
+  for(const {n,x,y} of best.positions)Object.assign(n,{x,y});
 }
 function locateSong(id){
   const n=board.byId.get(id),map=$('map');
@@ -186,9 +296,7 @@ function drawBoard(){
     if(b===root){a.edge??=link;a.related.push(link)}
     return {a,b,link};
   });
-  const directions=new Set(edges.map(({a,b})=>a.index+':'+b.index));
-  for(const e of edges)e.reverse=directions.has(e.b.index+':'+e.a.index);
-  arrangeSongs(nodes);
+  if(nodes.some(n=>!Number.isFinite(layout[n.path]?.x)||!Number.isFinite(layout[n.path]?.y)))arrangeSongs(nodes);
   const placed=[];
   for(const n of nodes){
     const saved=layout[n.path];
@@ -208,11 +316,16 @@ function drawBoard(){
   if($('branch'))$('branch').onclick=()=>linkForm();
   $('undoMove').disabled=!lastMove||lastMove.key!==key;
   $('undoMove').textContent=['Song connected','Song imported'].includes(lastMove?.message)?'Undo import':lastMove?.message==='Removed from graph'?'Undo removal':'Undo drag';
-  $('arrange').disabled=!Object.keys(layout).length;
+  $('arrange').disabled=!nodes.length;
+  if(lastMove?.message==='Graph arranged')$('undoMove').textContent='Undo arrange';
   scaleBoard(z,nodes.length>0&&nodes.length<=14&&!Object.keys(layout).length&&(!previous||nodes.length!==previous.nodes.length));wires();
   if(previous&&previous.nodes.length===nodes.length){
     map.scrollLeft=oldX;map.scrollTop=oldY;
   }else if(nodes.length>14)locateSong(data.current);
+  if(lastMove?.fit||(!previous&&data.fitGraph&&nodes.length)){
+    scaleBoard(1,true);
+    if(lastMove)delete lastMove.fit;
+  }
   if(lastMove?.added){
     const added=edges.find(e=>e.link.id===lastMove.added);
     if(added&&nodes.length<=14&&!Object.keys(layout).length)scaleBoard(1,true);
@@ -347,8 +460,11 @@ document.addEventListener('click',e=>{
 },true);
 $('undoMove').onclick=()=>{if(!pending&&lastMove)commit(lastMove.previous)};
 $('arrange').onclick=()=>{
-  const layouts={...data.layouts};delete layouts[board.key];
-  board=null;saveGraph({...data,layouts},'Layout reset');
+  if(pending||!board?.nodes.length)return;
+  const map=$('map');
+  arrangeSongs(board.nodes,map.clientWidth/Math.max(1,map.clientHeight));
+  const master=Object.fromEntries(board.nodes.map(n=>[n.path,point(n.x,n.y)]));
+  saveGraph({...data,fitGraph:true,layouts:{...data.layouts,master}},'Graph arranged');
 };
 $('zoomIn').onclick=()=>zoomAt(1.15,$('map').clientWidth/2,$('map').clientHeight/2);
 $('zoomOut').onclick=()=>zoomAt(1/1.15,$('map').clientWidth/2,$('map').clientHeight/2);

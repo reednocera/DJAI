@@ -143,21 +143,37 @@ footer button{font-size:12px;padding:7px 9px}
 @media(max-width:610px){footer{padding:8px;gap:5px}footer #count{display:none}}
 
 .wire{pointer-events:stroke;cursor:pointer}
-.wire:hover{color:white!important}
+.wire .shaft{stroke-width:2.6}
+.wire.active .shaft{stroke-width:4}
+.wire:hover .shaft{stroke-width:6}
+.wire .head{pointer-events:all}
+.wire:hover{filter:drop-shadow(0 0 4px currentColor)}
+.node .note.before:before,.node .note.after:before{color:var(--inkArrow)}
+.searchRow{display:flex;gap:5px;align-items:center}
+.searchRow input{flex:1}
+#closeSongs{font-size:21px;padding:5px 9px;background:transparent;border:none;color:var(--dim)}
+#closeSongs:hover{background:#303336;color:white}
+.swatches{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:10px}
+.swatches label{cursor:pointer;display:flex;align-items:center;gap:6px}
+.swatches input[type=radio]{appearance:none;-webkit-appearance:none;width:28px;height:28px;border-radius:50%;background:var(--swatch);border:1px solid #ffffff38;margin:3px;padding:0;cursor:pointer}
+.swatches input:checked{outline:2px solid white;outline-offset:3px}
+.swatches input:focus-visible{box-shadow:0 0 0 7px #a1ff5044}
+.swatches input[type=color]{cursor:pointer;width:48px;height:36px;padding:3px}
+details summary{cursor:pointer;color:var(--dim);font-size:13px}
+details small{white-space:normal}
+#fields .colorLabel{font-size:13px;color:#c3c8ca}
 .degree{padding:10px 16px;font:12px var(--mono);color:var(--dim);border-top:1px solid #ffffff14}
-.node .note.before:before{content:'←';color:var(--purple)}
-.node .note.after:before{color:var(--accent)}
+.node .note.before:before{content:'←'}
+
 .group small{margin:0 8px;font-size:12px}
 #master{color:var(--ink);font-weight:600}
-#master i{font-style:normal;color:var(--accent)}
-#master i:last-child{color:var(--purple)}
 @media(max-width:1100px){#master{display:none}}
 </style>
 <header><svg width="30" height="32" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 16h23M9 16C18 16 13 5 23 5h5M9 16c9 0 4 11 14 11h5" fill="none" stroke="currentColor" stroke-width="2.6"/><g fill="currentColor"><circle cx="5" cy="16" r="4"/><circle cx="27" cy="5" r="3"/><circle cx="27" cy="16" r="3"/><circle cx="27" cy="27" r="3"/></g></svg><h1>Cuebranch</h1><span id="status" role="status"></span><button id="focus" aria-pressed="false">Hide songs</button><input type="file" id="files" multiple accept=".xml,.wav,.mp3,.flac,.aac,.m4a,.aif,.aiff,.ogg,audio/*"><button id="import" disabled title="Rekordbox XML or local audio files">Import</button><button id="add" class="primary" disabled>＋ Song</button></header>
-<aside><input type="search" id="search" aria-label="Search songs" placeholder="Search songs or artists"><div class="section">Drag songs <span id="total"></span></div><div id="list"></div></aside>
+<aside><div class="searchRow"><input type="search" id="search" aria-label="Search songs" placeholder="Search songs or artists"><button id="closeSongs" aria-label="Close song search" title="Close song search">×</button></div><div class="section">Drag songs <span id="total"></span></div><div id="list"></div></aside>
 <main><div class="bar" id="bar" hidden><button id="back" aria-label="Previous song">←</button><strong id="current"></strong><button id="compare">Compare</button><button id="edit">Edit song</button><div class="group"><small>New links</small><button id="out">After</button><button id="in">Before</button></div><button id="link" class="primary">＋ Transition</button></div>
 <div id="songNotes" hidden></div><div id="map"></div>
-<svg id="guide" aria-hidden="true"></svg><div id="dragLabel" hidden></div><div id="feedback" role="status" hidden></div><footer hidden id="footer"><span id="master">Master graph &nbsp; <i>→ Out</i> &nbsp; <i>← In</i></span><div class="row zoom"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoom" title="Fit map">100%</button><button id="zoomIn" aria-label="Zoom in">+</button></div><button id="arrange">Arrange</button><button id="undoMove">Undo drag</button><span class="tip">Drag + to link · Click a line to edit</span><span id="count"></span></footer></main>
+<svg id="guide" aria-hidden="true"></svg><div id="dragLabel" hidden></div><div id="feedback" role="status" hidden></div><footer hidden id="footer"><span id="master">Master graph</span><div class="row zoom"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoom" title="Fit map">100%</button><button id="zoomIn" aria-label="Zoom in">+</button></div><button id="arrange" title="Group connected songs and fit the graph">Arrange</button><button id="undoMove">Undo drag</button><span class="tip">Drag + to link · Click a line to edit</span><span id="count"></span></footer></main>
 <dialog id="modal"><form id="form"><h2 id="heading"></h2><div id="fields"></div><p id="error" role="alert" hidden></p><div class="row"><button id="remove" type="button" class="danger">Delete</button><button id="cancel" type="button">Cancel</button><button id="save" class="primary">Save</button></div></form></dialog>
 <script>
 'use strict';
@@ -297,20 +313,38 @@ function confirmRemoval(msg,next){
   $('remove').hidden=true;$('save').textContent='Confirm delete';
   submit=()=>commit(next);
 }
+function palette(){
+  return ['#61d9fd','#ffae53','#c19bff','#66e69e'].map((fallback,i)=>{
+    const value=data.arrowColors?.[i];
+    return typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value)?value:fallback;
+  });
+}
+function colorChoices(link){
+  const slot=link?.colorSlot??-1;
+  const choice=(color,i)=>`<label><input type="radio" name="slot" value="${i}" aria-label="${i<0?'Unassigned':'Color '+(i+1)}" style="--swatch:${color}" ${slot===i?'checked':''}>${i<0?'None':''}</label>`;
+  return `<div class="colorLabel">Arrow color<div class="swatches">${choice('#9ba5b3',-1)}${palette().map(choice).join('')}</div></div>
+    <details><summary>Edit four colors</summary><div class="swatches">${palette().map((c,i)=>`<label>${i+1}<input type="color" name="ink${i}" aria-label="Edit color ${i+1}" value="${c}"></label>`).join('')}</div>
+    <small>Saving a color updates every arrow using that swatch.</small></details>`;
+}
 function linkForm(link){
   const root=song(data.current);
   const label=link?song(link.from).title+' → '+song(link.to).title:incoming?'Mix into '+root.title:'Mix from '+root.title;
   const choices=data.songs.filter(s=>s!==root).sort((a,b)=>a.title.localeCompare(b.title));
   const pick=link?relation(song(link.from),song(link.to)):`<label>${incoming?'Previous song':'Next song'}<select name="other" id="other"><option value="">＋ New song</option>${choices.map(s=>`<option value="${esc(s.id)}">${esc(s.title)}${s.artist?' · '+esc(s.artist):''}</option>`).join('')}</select></label><div id="newSong"></div>`;
-  show(link?'Edit transition':'Add transition',`<strong>${esc(label)}</strong>${pick}<label>Transition note<textarea rows="3" name="note" maxlength="3000" placeholder="Cue, timing or mix technique">${esc(link?.note)}</textarea></label>`,f=>{
+  show(link?'Edit transition':'Add transition',`<strong>${esc(label)}</strong>${pick}${colorChoices(link)}<label>Transition note<textarea rows="3" name="note" maxlength="3000" placeholder="Cue, timing or mix technique">${esc(link?.note)}</textarea></label>`,f=>{
     const note=f.get('note').trim();
-    if(link)return commit({...data,links:data.links.map(l=>l===link?{...l,note}:l)});
+    const colorSlot=Number(f.get('slot')),arrowColors=palette().map((_,i)=>f.get('ink'+i));
+    if(new Set(arrowColors).size!==4)return warn('Choose four distinct colors.');
+    if(link)return commit({...data,arrowColors,links:data.links.map(l=>l===link?{...l,note,colorSlot}:l)});
     const existing=f.get('other'),other=existing?song(existing):readSong(f);
     if(!other)return;
     const [from,to]=incoming?[other.id,root.id]:[root.id,other.id];
     if(data.links.some(l=>l.from===from&&l.to===to))return warn('Already connected. Click the line to edit it.');
-    commit({...data,songs:existing?data.songs:[...data.songs,other],links:[...data.links,{id:newId(),from,to,note}]});
+    commit({...data,arrowColors,songs:existing?data.songs:[...data.songs,other],links:[...data.links,{id:newId(),from,to,note,colorSlot}]});
   },link?()=>confirmRemoval('Remove this transition? Both songs will stay.',{...data,links:data.links.filter(l=>l!==link)}):null);
+  $('fields').querySelectorAll('input[type=color]').forEach((input,i)=>{
+    input.oninput=()=>$('fields').querySelector('input[name=slot][value="'+i+'"]').style.setProperty('--swatch',input.value);
+  });
   if(!link){
     $('other').onchange=()=>{
       const other=song($('other').value);
@@ -332,11 +366,16 @@ $('search').oninput=list;
 $('out').onclick=()=>{incoming=false;render()};
 $('in').onclick=()=>{incoming=true;render()};
 $('back').onclick=()=>follow(trail.pop(),true);
+$('closeSongs').onclick=()=>$('focus').click();
+$('search').onkeydown=e=>{
+  if(e.key==='Escape'){e.preventDefault();$('focus').click()}
+};
 $('focus').onclick=()=>{
   const hide=document.body.classList.toggle('focus');
   $('focus').setAttribute('aria-pressed',hide);
   $('focus').textContent=hide?'Show songs':'Hide songs';
   if(ready)render();
+  if(hide)$('focus').focus();else $('search').focus();
 };
 document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;

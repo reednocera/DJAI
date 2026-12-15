@@ -10,15 +10,19 @@ GitHub Actions tests each main-branch change under Cuebranch/ or its workflow an
 
 ## Data and use
 
-Songs come from manual entry or the files you explicitly choose. The sidebar holds the full library. The master graph shows songs with saved transitions and songs you explicitly place on it. Selecting a library song alone never adds a card. Select a card to highlight incoming links in violet and outgoing links in lime. Click a line or its note to edit that transition. Click a sidebar result to locate a song on a large map. The app stores your map in ~/Library/Application Support/Cuebranch/map.json. Updates never upload the map or read another app's database. Back up the file with Cuebranch closed. The optional standalone HTML edition uses separate browser storage.
+Songs come from manual entry or the files you explicitly choose. The sidebar holds the full library. The master graph shows songs with saved transitions and songs you explicitly place on it. Selecting a library song alone never adds a card. Select a card to emphasize its links. Arrowheads point to the next song. Click a line or its note to edit that transition. Click a sidebar result to locate a song on a large map. The app stores your map in ~/Library/Application Support/Cuebranch/map.json. Updates never upload the map or read another app's database. Back up the file with Cuebranch closed. The optional standalone HTML edition uses separate browser storage.
 
 ## Arrange the live map
 
 Drag a song from the sidebar onto open space to place it without creating a link. It stays on the graph across restarts. Click × on an unconnected card to remove it from the graph while keeping the library entry. Songs added only through a transition disappear from the graph when their last link is deleted. Drop it on another card to branch from that song. **After** places the dragged song after the target, and **Before** places it before the target. The drag label previews the order, key relationship and tempo adjustment. Drag a card’s **+** handle to another card to link songs already on the map. Changing the new link direction leaves the graph visible.
 
-Drag a card to move it, or the background to pan. Use the zoom buttons and click the percentage to fit the map. The master layout is shared across all selections. Old per-song arrangements remain stored separately. **Arrange** resets the master layout. Escape cancels an active drag. **Undo drag** reverses the latest map edit before the next edit. The button reads **Undo import** when the edit included a file import.
+Drag a card to move it, or the background to pan. Use the zoom buttons and click the percentage to fit the map. The master layout is shared across all selections. Old per-song arrangements remain stored separately. **Arrange** groups connected songs, folds long routes into rows and fits the graph to the window. Use **Undo arrange** to restore the previous layout before making another edit. Close the sidebar with × beside search or Escape while searching. **Show songs** restores it. Escape cancels an active drag. **Undo drag** reverses the latest map edit before the next edit. The button reads **Undo import** when the edit included a file import.
 
 Drop one audio file on open space to import and place it. Drop one audio file on a song to import it and review the exact connection. Uncheck **Connect** to import only. Multiple files and Rekordbox collections go to the library without creating transitions.
+
+## Arrow colors
+
+Click a line or transition note to choose one of four swatches. **None** returns the arrow to neutral gray. Each direction has its own choice. Colors carry no automatic meaning. Use **Edit four colors** to change the palette, then save. Changing a swatch updates all transitions using that swatch. Cancel discards the changes.
 
 ## Import songs
 
@@ -38,4 +42,4 @@ Local analysis uses up to three 30-second sections, spectral onset autocorrelati
 
 ## Development
 
-Edit template.html, canvas.js, music.js and import.js, then run python3 assemble.py to refresh the offline index.html. Run node canvas-test.cjs, node import-test.cjs and node test.cjs with Playwright and CHROME set to a Chromium executable. Run bash test-update.sh for isolated deployment fixtures on Linux. On a Mac with Xcode Command Line Tools, bash build.sh 2 builds and checks a local app and produces dist/Cuebranch.zip. Release builds get their number from GitHub Actions. See ../.github/workflows/cuebranch.yml.
+Edit template.html, canvas.js, music.js and import.js, then run python3 assemble.py to refresh the offline index.html. Run node graph-test.cjs, node canvas-test.cjs, node import-test.cjs and node test.cjs with Playwright and CHROME set to a Chromium executable. Run bash test-update.sh for isolated deployment fixtures on Linux. On a Mac with Xcode Command Line Tools, bash build.sh 2 builds and checks a local app and produces dist/Cuebranch.zip. Release builds get their number from GitHub Actions. See ../.github/workflows/cuebranch.yml.
