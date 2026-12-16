@@ -57,6 +57,46 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),path
  await p.check('[name=slot][value="-1"]');
  await p.click('#save');
  assert.equal(await p.evaluate(()=>arrowInk(data.links[2])),'#9ba5b3');
+ if(!await p.locator('aside').isVisible())await p.click('#focus');
+ await p.fill('#search','First Light');
+ await p.locator('#list [data-song="2"]').click({button:'right'});
+ await p.check('[name=songSlot][value="1"]');
+ await p.click('summary');
+ await p.fill('[name=songInk1]','#fe914b');
+ await p.click('#save');
+ assert.equal(await p.inputValue('#search'),'First Light');
+ assert.equal(await p.locator('#list .tinted').count(),1);
+ await p.fill('#search','');
+ await p.click('#edit');
+ await p.check('[name=songSlot][value="2"]');
+ await p.click('#save');
+ for(const [id,slot] of [[0,0],[1,3],[4,2],[5,1],[6,0],[7,3]]){
+   await p.locator('.track[data-song="'+id+'"]').click({button:'right'});
+   await p.check('[name=songSlot][value="'+slot+'"]');
+   await p.click('#save');
+ }
+ await p.reload();
+ assert.equal(await p.locator('.node.tinted').count(),8);
+ assert.equal(await p.locator('#list .tinted').count(),8);
+ assert.equal(await p.evaluate(()=>arrowInk(data.links[1])),'#f34589');
+ assert.equal(await p.evaluate(()=>board.byId.get('2').el.style.getPropertyValue('--songInk')),'#fe914b');
+ if(process.env.SHOTS)await p.screenshot({path:process.env.SHOTS+'/SongColors.png'});
+ await p.locator('.track[data-song="2"]').click({button:'right'});
+ await p.check('[name=songSlot][value="-1"]');
+ await p.click('#cancel');
+ assert.equal(await p.locator('.node.tinted').count(),8);
+ await p.locator('.track[data-song="2"]').click({button:'right'});
+ await p.check('[name=songSlot][value="-1"]');
+ await p.click('#save');
+ assert.equal(await p.locator('.node.tinted').count(),7);
+ await p.click('#link');
+ await p.fill('[name=title]','New color');
+ await p.check('[name=songSlot][value="1"]');
+ await p.check('[name=slot][value="0"]');
+ await p.click('#save');
+ assert.equal(await p.evaluate(()=>data.songs.at(-1).colorSlot),1);
+ assert.equal(await p.evaluate(()=>data.links.at(-1).colorSlot),0);
+ console.log('Passed song swatches, search, graph, palette isolation, persistence, cancel, clear and linked song creation.');
  // A narrow opening chain followed by several interlinked branches.
  await p.evaluate(()=>{
    const titles=['You Are In My System','Gets Like That','(It Goes Like) Nanana','Sexy Bitch','Still Sleepless','Doses & Mimosas','Heads Will Roll','Bulletproof','Shots','Party Rock Anthem','Where Have You Been','The Days','Candi Staton','I Love It','We Found Love','Last Christmas','Gonna Make You Sweat','No Hands','Lady'];

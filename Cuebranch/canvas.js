@@ -158,8 +158,8 @@ function nodeHTML(n){
   const meta=[s.bpm?s.bpm+' BPM':'',s.key].filter(Boolean);
   const source=s.id===data.current;
   const note=edge=>`<button style="--inkArrow:${arrowInk(edge)}" class="note ${edge.to===data.current?'before':'after'}" data-link="${esc(edge.id)}" title="${esc(edge.note||'Edit transition')}">${esc(edge.note||'Edit transition')}</button>`;
-  return `<div class="node ${source?'root':''}" data-index="${n.index}"  style="left:${n.x}px;top:${n.y}px">
-    <button class="track" data-song="${esc(s.id)}" title="${esc(nameOf(s))} · Drag to move">
+  return `<div class="node ${songTint(s)?'tinted':''} ${source?'root':''}" data-index="${n.index}"  style="${songTint(s)}left:${n.x}px;top:${n.y}px">
+    <button class="track" data-song="${esc(s.id)}" title="${esc(nameOf(s))} · Drag to move · Right-click for song color">
       <div class="identity">${disc(s)}<span><strong>${esc(s.title)}</strong><small>${esc(s.artist||'')}</small></span></div>
       <div class="meta">${esc(meta.join('  ·  '))||'—'}${source?'<b>Current</b>':''}</div>
       ${f?`<div class="fit"><span class="${f.tone}">${f.harmony}</span><span class="${f.tempo}">${f.pace}</span></div>`:''}

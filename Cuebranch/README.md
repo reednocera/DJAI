@@ -20,6 +20,10 @@ Drag a card to move it, or the background to pan. Use the zoom buttons and click
 
 Drop one audio file on open space to import and place it. Drop one audio file on a song to import it and review the exact connection. Uncheck **Connect** to import only. Multiple files and Rekordbox collections go to the library without creating transitions.
 
+## Song colors
+
+Right-click a song in the sidebar or a card on the graph, select a swatch and save. Choose **None** to remove the color. You can also set the color while adding or editing a song. **Edit four song colors** changes the palette for all songs using those swatches. Songs and arrows have independent palettes. Coloring a library song leaves it off the graph until you place it or save a transition.
+
 ## Arrow colors
 
 Click a line or transition note to choose one of four swatches. **None** returns the arrow to neutral gray. Each direction has its own choice. Colors carry no automatic meaning. Use **Edit four colors** to change the palette, then save. Changing a swatch updates all transitions using that swatch. Cancel discards the changes.

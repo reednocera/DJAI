@@ -108,7 +108,7 @@ body.focus{grid-template-columns:minmax(0,1fr)}
 #tree,#chart{touch-action:none}
 #list button,.node .track{cursor:grab;user-select:none;-webkit-user-select:none}
 body.dragging,body.dragging *{cursor:grabbing!important;user-select:none!important;-webkit-user-select:none!important}
-.disc{width:32px;height:32px;display:block;flex:none;border-radius:50%;border:1px solid #44464a;background:radial-gradient(circle,#111 0 6%,hsl(var(--hue) 66% 70%) 7% 37%,#121315 38% 48%,transparent 49%),repeating-radial-gradient(#171819 0 2px,#38393a 2px 3px);box-shadow:0 1px 3px #0006}
+.disc{width:32px;height:32px;display:block;flex:none;border-radius:50%;border:1px solid #44464a;background:radial-gradient(circle,#111 0 6%,var(--songInk,hsl(var(--hue) 66% 70%)) 7% 37%,#121315 38% 48%,transparent 49%),repeating-radial-gradient(#171819 0 2px,#38393a 2px 3px);box-shadow:0 1px 3px #0006}
 #list button{touch-action:pan-y;border-bottom:1px solid #222629;border-radius:4px}
 #list button:hover{box-shadow:inset 2px 0 var(--purple)}
 #list button[aria-current=true]{box-shadow:inset 2px 0 var(--accent)}
@@ -168,6 +168,14 @@ details small{white-space:normal}
 .group small{margin:0 8px;font-size:12px}
 #master{color:var(--ink);font-weight:600}
 @media(max-width:1100px){#master{display:none}}
+.node.tinted,#list button.tinted{background-image:linear-gradient(105deg,var(--songWash),transparent 96%);border-left:5px solid var(--songInk)}
+.node.tinted:not(.root){border-color:var(--songInk)}
+.node.tinted.root{outline:3px solid var(--accent);outline-offset:4px}
+.node.tinted .disc,#list .tinted .disc{border-color:var(--songInk)}
+.node.tinted .track{padding-left:13px}
+#list button.tinted{padding-left:6px}
+#list button.tinted[aria-current=true]{box-shadow:inset 0 0 0 1px var(--accent)}
+.colorGroup{display:grid;gap:10px}
 </style>
 <header><svg width="30" height="32" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 16h23M9 16C18 16 13 5 23 5h5M9 16c9 0 4 11 14 11h5" fill="none" stroke="currentColor" stroke-width="2.6"/><g fill="currentColor"><circle cx="5" cy="16" r="4"/><circle cx="27" cy="5" r="3"/><circle cx="27" cy="16" r="3"/><circle cx="27" cy="27" r="3"/></g></svg><h1>Cuebranch</h1><span id="status" role="status"></span><button id="focus" aria-pressed="false">Hide songs</button><input type="file" id="files" multiple accept=".xml,.wav,.mp3,.flac,.aac,.m4a,.aif,.aiff,.ogg,audio/*"><button id="import" disabled title="Rekordbox XML or local audio files">Import</button><button id="add" class="primary" disabled>＋ Song</button></header>
 <aside><div class="searchRow"><input type="search" id="search" aria-label="Search songs" placeholder="Search songs or artists"><button id="closeSongs" aria-label="Close song search" title="Close song search">×</button></div><div class="section">Drag songs <span id="total"></span></div><div id="list"></div></aside>
@@ -205,8 +213,10 @@ function failed(){
   $('status').textContent='Read error';
   $('map').innerHTML='<div class="center">Cannot open the saved map. Editing is disabled to protect your data.</div>';
 }
-function commit(next){
+let preserveSearch=false;
+function commit(next,keepSearch=false){
   if(pending||!ready)return;
+  preserveSearch=keepSearch;
   pending=next;
   $('save').disabled=$('cancel').disabled=$('remove').disabled=true;
   const raw=JSON.stringify(next);
@@ -224,7 +234,7 @@ function stored(ok){
     data=pending;
     $('modal').close();
     $('status').textContent='Saved locally';
-    if(!graphChange)$('search').value='';
+    if(!graphChange&&!preserveSearch)$('search').value='';
     if(graphChange)graphNotice(graphChange.message);
     render();
   }else warn('Could not save. Check available storage and try again.');
@@ -244,7 +254,7 @@ function list(){
   const counts=new Map();
   for(const l of data.links)for(const id of [l.from,l.to])counts.set(id,1+(counts.get(id)||0));
   const items=data.songs.filter(s=>(s.title+' '+s.artist).toLowerCase().includes(q)).sort((a,b)=>a.title.localeCompare(b.title));
-  $('list').innerHTML=items.map(s=>`<button data-song="${esc(s.id)}" aria-current="${s.id===data.current}" title="Drag onto the map">${disc(s)}<span><strong>${esc(s.title)}</strong><small>${esc(s.artist)}</small><small>${esc([s.bpm?s.bpm+' BPM':'',s.key].filter(Boolean).join(' · '))}</small></span><b>${counts.get(s.id)||0}</b></button>`).join('')||'<p>'+(data.songs.length?'No matching songs.':'Your songs will appear here.')+'</p>';
+  $('list').innerHTML=items.map(s=>`<button class="${songTint(s)?'tinted':''}" style="${songTint(s)}" data-song="${esc(s.id)}" aria-current="${s.id===data.current}" title="Drag onto the map · Right-click for song color">${disc(s)}<span><strong>${esc(s.title)}</strong><small>${esc(s.artist)}</small><small>${esc([s.bpm?s.bpm+' BPM':'',s.key].filter(Boolean).join(' · '))}</small></span><b>${counts.get(s.id)||0}</b></button>`).join('')||'<p>'+(data.songs.length?'No matching songs.':'Your songs will appear here.')+'</p>';
 }
 function render(){
   list();
@@ -283,11 +293,12 @@ function songFields(s={}){
   <label>Key<input name="key" maxlength="18" value="${esc(s.key)}"></label></div>
   ${s.id?`<div class="source">BPM · ${esc(s.bpmSource||(s.bpm?'Manual':'Unknown'))} &nbsp; Key · ${esc(s.keySource||(s.key?'Manual':'Unknown'))}</div>`:''}
   ${s.bpmSource?.startsWith('Audio')?'<div class="row"><button type="button" id="halve">½ BPM</button><button type="button" id="twice">2× BPM</button><small>Check the beat count</small></div>':''}
+  ${colorChoices(s,true)}
   <label>Song notes<textarea name="notes" rows="3" maxlength="4000" placeholder="Intro, crowd reaction or a cue to remember">${esc(s.notes)}</textarea></label>
   ${s.comment?`<small class="comment">Rekordbox · ${esc(s.comment)}</small>`:''}`;
 }
 function readSong(f,id=newId()){
-  const item={id,...Object.fromEntries(['title','artist','bpm','key','notes'].map(k=>[k,f.get(k).trim()]))};
+  const item={id,colorSlot:Number(f.get("songSlot")),...Object.fromEntries(['title','artist','bpm','key','notes'].map(k=>[k,f.get(k).trim()]))};
   if(!item.title){warn('Enter a song title.');return}
   return item;
 }
@@ -296,7 +307,8 @@ function songForm(s){
     const item=readSong(f,s?.id);if(!item)return;
     if(s)for(const field of ['key','bpm'])if((s[field]||'')!==item[field])item[field+'Source']='Manual';
     const songs=s?data.songs.map(other=>other.id===s.id?{...s,...item}:other):[...data.songs,item];
-    commit({...data,songs,current:item.id});
+    const songColors=readColors(f,true);if(!songColors)return;
+    commit({...data,songColors,songs,current:item.id});
   },s?()=>{
     const links=data.links.filter(l=>l.from!==s.id&&l.to!==s.id),songs=data.songs.filter(other=>other.id!==s.id);
     confirmRemoval('Delete '+s.title+' and its '+(data.links.length-links.length)+' linked transitions?',{...data,songs,links,pinned:(data.pinned||[]).filter(id=>id!==s.id),current:songs[0]?.id??null});
@@ -313,19 +325,45 @@ function confirmRemoval(msg,next){
   $('remove').hidden=true;$('save').textContent='Confirm delete';
   submit=()=>commit(next);
 }
-function palette(){
+function palette(forSong=false){
   return ['#61d9fd','#ffae53','#c19bff','#66e69e'].map((fallback,i)=>{
-    const value=data.arrowColors?.[i];
+    const value=(forSong?data.songColors:data.arrowColors)?.[i];
     return typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value)?value:fallback;
   });
 }
-function colorChoices(link){
-  const slot=link?.colorSlot??-1;
-  const choice=(color,i)=>`<label><input type="radio" name="slot" value="${i}" aria-label="${i<0?'Unassigned':'Color '+(i+1)}" style="--swatch:${color}" ${slot===i?'checked':''}>${i<0?'None':''}</label>`;
-  return `<div class="colorLabel">Arrow color<div class="swatches">${choice('#9ba5b3',-1)}${palette().map(choice).join('')}</div></div>
-    <details><summary>Edit four colors</summary><div class="swatches">${palette().map((c,i)=>`<label>${i+1}<input type="color" name="ink${i}" aria-label="Edit color ${i+1}" value="${c}"></label>`).join('')}</div>
-    <small>Saving a color updates every arrow using that swatch.</small></details>`;
+function songTint(s){
+  const ink=Number.isInteger(s.colorSlot)&&palette(true)[s.colorSlot];
+  return ink?`--songInk:${ink};--songWash:${ink}38;`:'';
 }
+function colorChoices(item,forSong=false){
+  const slot=item?.colorSlot??-1,colors=palette(forSong);
+  const label=forSong?'Song':'Arrow',name=forSong?'songSlot':'slot',ink=forSong?'songInk':'ink';
+  const choice=(color,i)=>`<label><input type="radio" name="${name}" value="${i}" aria-label="${label} ${i<0?'unassigned':'color '+(i+1)}" style="--swatch:${color}" ${slot===i?'checked':''}>${i<0?'None':''}</label>`;
+  return `<div class="colorGroup"><div class="colorLabel">${label} color<div class="swatches">${choice('#9ba5b3',-1)}${colors.map(choice).join('')}</div></div>
+    <details><summary>Edit four ${label.toLowerCase()} colors</summary><div class="swatches">${colors.map((c,i)=>`<label>${i+1}<input type="color" data-index="${i}" name="${ink}${i}" aria-label="Edit ${label.toLowerCase()} color ${i+1}" value="${c}"></label>`).join('')}</div>
+    <small>Saving a color updates every ${label.toLowerCase()} using that swatch.</small></details></div>`;
+}
+function readColors(f,forSong){
+  const colors=palette(forSong).map((_,i)=>f.get((forSong?'songInk':'ink')+i));
+  if(new Set(colors).size!==4)return warn('Choose four distinct '+(forSong?'song':'arrow')+' colors.');
+  return colors;
+}
+$('fields').addEventListener('input',e=>{
+  const input=e.target;
+  if(input.type==='color')input.closest('.colorGroup').querySelector('input[type=radio][value="'+input.dataset.index+'"]').style.setProperty('--swatch',input.value);
+});
+document.addEventListener('contextmenu',e=>{
+  const button=e.target.closest('button[data-song]');
+  if(!button||!ready||pending||$('modal').open)return;
+  e.preventDefault();
+  endDrag(true);
+  const s=song(button.dataset.song);
+  show('Song color',`<strong>${esc(nameOf(s))}</strong>${colorChoices(s,true)}`,f=>{
+    const songColors=readColors(f,true);if(!songColors)return;
+    const songs=data.songs.map(t=>t===s?{...t,colorSlot:Number(f.get('songSlot'))}:t);
+    commit({...data,songColors,songs},true);
+  });
+});
 function linkForm(link){
   const root=song(data.current);
   const label=link?song(link.from).title+' → '+song(link.to).title:incoming?'Mix into '+root.title:'Mix from '+root.title;
@@ -333,18 +371,15 @@ function linkForm(link){
   const pick=link?relation(song(link.from),song(link.to)):`<label>${incoming?'Previous song':'Next song'}<select name="other" id="other"><option value="">＋ New song</option>${choices.map(s=>`<option value="${esc(s.id)}">${esc(s.title)}${s.artist?' · '+esc(s.artist):''}</option>`).join('')}</select></label><div id="newSong"></div>`;
   show(link?'Edit transition':'Add transition',`<strong>${esc(label)}</strong>${pick}${colorChoices(link)}<label>Transition note<textarea rows="3" name="note" maxlength="3000" placeholder="Cue, timing or mix technique">${esc(link?.note)}</textarea></label>`,f=>{
     const note=f.get('note').trim();
-    const colorSlot=Number(f.get('slot')),arrowColors=palette().map((_,i)=>f.get('ink'+i));
-    if(new Set(arrowColors).size!==4)return warn('Choose four distinct colors.');
+    const colorSlot=Number(f.get('slot')),arrowColors=readColors(f,false);if(!arrowColors)return;
     if(link)return commit({...data,arrowColors,links:data.links.map(l=>l===link?{...l,note,colorSlot}:l)});
     const existing=f.get('other'),other=existing?song(existing):readSong(f);
     if(!other)return;
     const [from,to]=incoming?[other.id,root.id]:[root.id,other.id];
     if(data.links.some(l=>l.from===from&&l.to===to))return warn('Already connected. Click the line to edit it.');
-    commit({...data,arrowColors,songs:existing?data.songs:[...data.songs,other],links:[...data.links,{id:newId(),from,to,note,colorSlot}]});
+    const songColors=existing?data.songColors:readColors(f,true);if(!existing&&!songColors)return;
+    commit({...data,arrowColors,songColors,songs:existing?data.songs:[...data.songs,other],links:[...data.links,{id:newId(),from,to,note,colorSlot}]});
   },link?()=>confirmRemoval('Remove this transition? Both songs will stay.',{...data,links:data.links.filter(l=>l!==link)}):null);
-  $('fields').querySelectorAll('input[type=color]').forEach((input,i)=>{
-    input.oninput=()=>$('fields').querySelector('input[name=slot][value="'+i+'"]').style.setProperty('--swatch',input.value);
-  });
   if(!link){
     $('other').onchange=()=>{
       const other=song($('other').value);

@@ -43,7 +43,10 @@ try{
  await p.getByText('Outro is clean',{exact:true}).waitFor();
  await p.click('#edit');
  assert.equal(await p.inputValue('[name=bpm]'),'124.5');
+ await p.check('[name=songSlot][value="2"]');
  await p.fill('[name=bpm]','126');await p.fill('[name=notes]','Last drop at 2:32');await p.click('#save');
+ assert.equal(await p.locator('.node').count(),0);
+ assert.equal(await p.locator('#list .tinted').count(),1);
  await p.click('#link');await p.selectOption('#other',{index:1});
  await p.locator('#newSong .close',{hasText:'Neighboring keys'}).waitFor();
  await p.fill('[name=note]','Swap after 16');await p.click('#save');
@@ -54,7 +57,7 @@ try{
  assert.equal(await p.isDisabled('#save'),true);
  await p.click('#cancel');
  const s=(await songs())[0];
- assert.equal(s.bpm,'126');assert.equal(s.bpmSource,'Manual');assert.equal(s.notes,'Last drop at 2:32');
+ assert.equal(s.colorSlot,2);assert.equal(s.bpm,'126');assert.equal(s.bpmSource,'Manual');assert.equal(s.notes,'Last drop at 2:32');
  assert.equal(await p.locator('.node.root .note').innerText(),'Add transition');
  assert.equal(await p.locator('.node:not(.root) .note').innerText(),'Swap after 16');
  await p.click('#compare');await p.fill('#find','ivo');
