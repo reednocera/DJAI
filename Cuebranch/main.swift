@@ -1,11 +1,95 @@
 import Cocoa
 import WebKit
+import PDFKit
+import UniformTypeIdentifiers
+
+// Render each sheet in an isolated, script-free view so zoom and scrolling
+// in the live editor cannot crop the PDF.
+final class SheetWriter: NSObject, WKNavigationDelegate {
+    let view: WKWebView
+    let document = PDFDocument()
+    let pages: [String]
+    let finish: (PDFDocument?) -> Void
+
+    init(_ pages: [String], finish: @escaping (PDFDocument?) -> Void) {
+        self.pages = pages
+        self.finish = finish
+        let config = WKWebViewConfiguration()
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
+        config.websiteDataStore = .nonPersistent()
+        view = WKWebView(frame: NSRect(x: 0, y: 0, width: 792, height: 612), configuration: config)
+        super.init()
+        view.navigationDelegate = self
+    }
+
+    func next() {
+        if document.pageCount == pages.count { finish(document); return }
+        let html = """
+        <!doctype html><meta charset="utf-8">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+        <style>body{margin:0}svg{display:block}</style>
+        \(pages[document.pageCount])
+        """
+        view.loadHTMLString(html, baseURL: nil)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        let config = WKPDFConfiguration()
+        config.rect = webView.bounds
+        webView.createPDF(configuration: config) { result in
+            guard let data = try? result.get(), let page = PDFDocument(data: data)?.page(at: 0) else {
+                self.finish(nil)
+                return
+            }
+            self.document.insert(page, at: self.document.pageCount)
+            self.next()
+        }
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finish(nil) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finish(nil) }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { finish(nil) }
+}
+
 
 final class Cuebranch: NSObject, NSApplicationDelegate, WKUIDelegate, WKScriptMessageHandler {
     var window: NSWindow!
     var web: WKWebView!
     let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Cuebranch", isDirectory: true).appendingPathComponent("map.json")
+    var writer: SheetWriter?
+    @objc func printMap() { web.evaluateJavaScript("openPrint()", completionHandler: nil) }
+
+    func exportSheets(_ sheets: [String], printNow: Bool) {
+        guard writer == nil, !sheets.isEmpty else { return }
+        web.evaluateJavaScript("graphNotice('Preparing PDF…')", completionHandler: nil)
+        writer = SheetWriter(sheets) { [weak self] document in
+            guard let self = self else { return }
+            self.writer = nil
+            self.web.evaluateJavaScript("$('feedback').hidden=true", completionHandler: nil)
+            guard let pdf = document else {
+                self.web.evaluateJavaScript("graphNotice('Could not create PDF. Try again.')", completionHandler: nil)
+                return
+            }
+            if printNow {
+                let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+                info.orientation = .landscape
+                pdf.printOperation(for: info, scalingMode: .pageScaleToFit, autoRotate: true)?.run()
+            } else {
+                let panel = NSSavePanel()
+                panel.allowedContentTypes = [.pdf]
+                panel.nameFieldStringValue = "Cuebranch.pdf"
+                panel.beginSheetModal(for: self.window) { response in
+                    guard response == .OK, let url = panel.url else { return }
+                    do {
+                        guard let bytes = pdf.dataRepresentation() else { throw CocoaError(.fileWriteUnknown) }
+                        try bytes.write(to: url, options: .atomic)
+                        NSWorkspace.shared.open(url)
+                    } catch { NSAlert(error: error).runModal() }
+                }
+            }
+        }
+        writer?.next()
+    }
     var opened = false
     var checking = false
     var updateItem: NSMenuItem!
@@ -67,6 +151,11 @@ final class Cuebranch: NSObject, NSApplicationDelegate, WKUIDelegate, WKScriptMe
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Cuebranch", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "Quit Cuebranch", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let fileMenu = NSMenu(title: "File")
+        let fileItem = NSMenuItem()
+        menu.addItem(fileItem)
+        fileItem.submenu = fileMenu
+        fileMenu.addItem(withTitle: "Print / PDF…", action: #selector(printMap), keyEquivalent: "p").target = self
         let edit = NSMenu(title: "Edit")
         let editItem = NSMenuItem()
         menu.addItem(editItem)
@@ -131,6 +220,10 @@ final class Cuebranch: NSObject, NSApplicationDelegate, WKUIDelegate, WKScriptMe
             }
             return
         }
+        if opened, let body = message.body as? [String:Any], let sheets = body["sheets"] as? [String] {
+            exportSheets(sheets, printNow: body["output"] as? String == "print")
+            return
+        }
         guard opened, let body = message.body as? [String:String], let raw = body["save"] else {return}
         do {
             let folder = file.deletingLastPathComponent()
@@ -141,6 +234,27 @@ final class Cuebranch: NSObject, NSApplicationDelegate, WKUIDelegate, WKScriptMe
             web.evaluateJavaScript("stored(false)", completionHandler: nil)
         }
     }
+}
+if CommandLine.arguments.contains("--pdf-test") {
+    _ = NSApplication.shared
+    let sheets = ["Afterglow", "Daybreak"].map { title in
+        "<svg width='792' height='612'><text x='35' y='60'>\(title)</text></svg>"
+    }
+    var result: Bool?
+    let writer = SheetWriter(sheets) { pdf in
+        guard let bytes = pdf?.dataRepresentation(), let copy = PDFDocument(data: bytes) else {
+            result = false
+            return
+        }
+        result = copy.pageCount == 2 && copy.page(at: 0)?.string?.contains("Afterglow") == true
+            && copy.page(at: 1)?.string?.contains("Daybreak") == true
+    }
+    writer.next()
+    let deadline = Date().addingTimeInterval(45)
+    while result == nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    guard result == true else { print("PDF rendering failed"); exit(1) }
+    print("Verified native two-page PDF and searchable text")
+    exit(0)
 }
 if CommandLine.arguments.contains("--smoke-test") {
     try Updates.smokeTest()

@@ -20,6 +20,12 @@ Drag a card to move it, or the background to pan. Use the zoom buttons and click
 
 Drop one audio file on open space to import and place it. Drop one audio file on a song to import it and review the exact connection. Uncheck **Connect** to import only. Multiple files and Rekordbox collections go to the library without creating transitions.
 
+## Print and PDF
+
+Choose **Print / PDF** or press **⌘P** in the Mac app. Select the master graph, alphabetical live cues, or both. Choose **Save as PDF** to save a local copy and open it in your default reader. **Print** opens the Mac print dialog. In the browser, select **Save as PDF** in the print dialog.
+
+The landscape Letter overview includes all placed and connected songs at the current layout, regardless of zoom. Long names may be shortened on the overview. For larger libraries, keep the live cues pages for full titles, artists, BPM, key, notes, Rekordbox comments and outgoing transitions at reading size. Review personal notes before sharing.
+
 ## Song colors
 
 Right-click a song in the sidebar or a card on the graph, select a swatch and save. Choose **None** to remove the color. You can also set the color while adding or editing a song. **Edit four song colors** changes the palette for all songs using those swatches. Songs and arrows have independent palettes. Coloring a library song leaves it off the graph until you place it or save a transition.
@@ -46,4 +52,4 @@ Local analysis uses up to three 30-second sections, spectral onset autocorrelati
 
 ## Development
 
-Edit template.html, canvas.js, music.js and import.js, then run python3 assemble.py to refresh the offline index.html. Run node graph-test.cjs, node canvas-test.cjs, node import-test.cjs and node test.cjs with Playwright and CHROME set to a Chromium executable. Run bash test-update.sh for isolated deployment fixtures on Linux. On a Mac with Xcode Command Line Tools, bash build.sh 2 builds and checks a local app and produces dist/Cuebranch.zip. Release builds get their number from GitHub Actions. See ../.github/workflows/cuebranch.yml.
+Edit template.html, canvas.js, music.js, print.js and import.js, then run python3 assemble.py to refresh the offline index.html. Run node graph-test.cjs, node canvas-test.cjs, node import-test.cjs and node test.cjs with Playwright and CHROME set to a Chromium executable. Run bash test-update.sh for isolated deployment fixtures on Linux. On a Mac with Xcode Command Line Tools, bash build.sh 2 builds and checks a local app and produces dist/Cuebranch.zip. Release builds get their number from GitHub Actions. See ../.github/workflows/cuebranch.yml.

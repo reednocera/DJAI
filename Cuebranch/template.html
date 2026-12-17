@@ -176,13 +176,22 @@ details small{white-space:normal}
 #list button.tinted{padding-left:6px}
 #list button.tinted[aria-current=true]{box-shadow:inset 0 0 0 1px var(--accent)}
 .colorGroup{display:grid;gap:10px}
+#paper{display:none}
+@page{size:letter landscape;margin:0}
+@media print{
+ html,body{display:block!important;height:auto!important;overflow:visible!important;background:white}
+ body>*:not(#paper){display:none!important}
+ #paper{display:block;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ #paper svg{display:block;width:11in;height:8.5in;break-after:page}
+ #paper svg:last-child{break-after:auto}
+}
 </style>
-<header><svg width="30" height="32" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 16h23M9 16C18 16 13 5 23 5h5M9 16c9 0 4 11 14 11h5" fill="none" stroke="currentColor" stroke-width="2.6"/><g fill="currentColor"><circle cx="5" cy="16" r="4"/><circle cx="27" cy="5" r="3"/><circle cx="27" cy="16" r="3"/><circle cx="27" cy="27" r="3"/></g></svg><h1>Cuebranch</h1><span id="status" role="status"></span><button id="focus" aria-pressed="false">Hide songs</button><input type="file" id="files" multiple accept=".xml,.wav,.mp3,.flac,.aac,.m4a,.aif,.aiff,.ogg,audio/*"><button id="import" disabled title="Rekordbox XML or local audio files">Import</button><button id="add" class="primary" disabled>＋ Song</button></header>
+<header><svg width="30" height="32" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 16h23M9 16C18 16 13 5 23 5h5M9 16c9 0 4 11 14 11h5" fill="none" stroke="currentColor" stroke-width="2.6"/><g fill="currentColor"><circle cx="5" cy="16" r="4"/><circle cx="27" cy="5" r="3"/><circle cx="27" cy="16" r="3"/><circle cx="27" cy="27" r="3"/></g></svg><h1>Cuebranch</h1><span id="status" role="status"></span><button id="printMap" disabled>Print / PDF</button><button id="focus" aria-pressed="false">Hide songs</button><input type="file" id="files" multiple accept=".xml,.wav,.mp3,.flac,.aac,.m4a,.aif,.aiff,.ogg,audio/*"><button id="import" disabled title="Rekordbox XML or local audio files">Import</button><button id="add" class="primary" disabled>＋ Song</button></header>
 <aside><div class="searchRow"><input type="search" id="search" aria-label="Search songs" placeholder="Search songs or artists"><button id="closeSongs" aria-label="Close song search" title="Close song search">×</button></div><div class="section">Drag songs <span id="total"></span></div><div id="list"></div></aside>
 <main><div class="bar" id="bar" hidden><button id="back" aria-label="Previous song">←</button><strong id="current"></strong><button id="compare">Compare</button><button id="edit">Edit song</button><div class="group"><small>New links</small><button id="out">After</button><button id="in">Before</button></div><button id="link" class="primary">＋ Transition</button></div>
 <div id="songNotes" hidden></div><div id="map"></div>
 <svg id="guide" aria-hidden="true"></svg><div id="dragLabel" hidden></div><div id="feedback" role="status" hidden></div><footer hidden id="footer"><span id="master">Master graph</span><div class="row zoom"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoom" title="Fit map">100%</button><button id="zoomIn" aria-label="Zoom in">+</button></div><button id="arrange" title="Group connected songs and fit the graph">Arrange</button><button id="undoMove">Undo drag</button><span class="tip">Drag + to link · Click a line to edit</span><span id="count"></span></footer></main>
-<dialog id="modal"><form id="form"><h2 id="heading"></h2><div id="fields"></div><p id="error" role="alert" hidden></p><div class="row"><button id="remove" type="button" class="danger">Delete</button><button id="cancel" type="button">Cancel</button><button id="save" class="primary">Save</button></div></form></dialog>
+<div id="paper"></div><dialog id="modal"><form id="form"><h2 id="heading"></h2><div id="fields"></div><p id="error" role="alert" hidden></p><div class="row"><button id="remove" type="button" class="danger">Delete</button><button id="cancel" type="button">Cancel</button><button id="save" class="primary">Save</button></div></form></dialog>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
@@ -257,6 +266,7 @@ function list(){
   $('list').innerHTML=items.map(s=>`<button class="${songTint(s)?'tinted':''}" style="${songTint(s)}" data-song="${esc(s.id)}" aria-current="${s.id===data.current}" title="Drag onto the map · Right-click for song color">${disc(s)}<span><strong>${esc(s.title)}</strong><small>${esc(s.artist)}</small><small>${esc([s.bpm?s.bpm+' BPM':'',s.key].filter(Boolean).join(' · '))}</small></span><b>${counts.get(s.id)||0}</b></button>`).join('')||'<p>'+(data.songs.length?'No matching songs.':'Your songs will appear here.')+'</p>';
 }
 function render(){
+  $('printMap').disabled=!data.links.length&&!data.pinned?.length;
   list();
   trail=trail.filter(id=>song(id)&&id!==data.current);
   $('back').disabled=!trail.length;
@@ -422,5 +432,6 @@ window.onresize=()=>{clearTimeout(timer);if(ready)timer=setTimeout(render,70)};
 /* MUSIC_JS */
 /* IMPORT_JS */
 /* CANVAS_JS */
+/* PRINT_JS */
 try{if(bridge)bridge.postMessage('load');else load(localStorage.getItem(key))}catch{failed()}
 </script></html>

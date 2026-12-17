@@ -26,6 +26,7 @@ jobs:
           CHROME=$(which google-chrome) node import-test.cjs
           CHROME=$(which google-chrome) node canvas-test.cjs
           CHROME=$(which google-chrome) node graph-test.cjs
+          CHROME=$(which google-chrome) node print-test.cjs
           bash test-update.sh
   deploy:
     if: github.ref == 'refs/heads/main'
